@@ -49,6 +49,7 @@ import {
   RotateCcw,
   Moon,
   Sun,
+  QrCode,
   X
 } from 'lucide-react';
 import { QURAN_DATA, TOTAL_AYAH_COUNT, TOTAL_HIZB_COUNT, getHizbAyahCount, getHizbAyahList, HIZB_STARTS, HIZB_LABELS } from './constants/quranData';
@@ -74,6 +75,7 @@ import { format } from 'date-fns';
 import { ar } from 'date-fns/locale';
 import ParentPortal from './components/ParentPortal';
 import PraiseCard from './components/PraiseCard';
+import ParentCodeCard from './components/ParentCodeCard';
 import SubscriptionsTab from './components/SubscriptionsTab';
 
 export const SCHOOL_BRANCHES = ['Ecole Edimco', 'Ecole Ighil Elbordj', 'Ecole Ritaj'];
@@ -100,7 +102,15 @@ function App() {
   }, [darkMode]);
 
   const [installPrompt, setInstallPrompt] = useState(null);
-  const [unauthParentCode, setUnauthParentCode] = useState(null);
+  const [unauthParentCode, setUnauthParentCode] = useState(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const urlCode = params.get('code') || params.get('parentCode');
+      return urlCode ? urlCode.trim().toUpperCase() : null;
+    } catch {
+      return null;
+    }
+  });
   const [rawStudents, setRawStudents] = useState([]);
   const [students, setStudents] = useState([]);
   const [abandonedStudents, setAbandonedStudents] = useState([]);
@@ -154,6 +164,7 @@ function App() {
   // Form States
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [showPraiseCard, setShowPraiseCard] = useState(null);
+  const [showParentCodeStudents, setShowParentCodeStudents] = useState(null);
   const [editingStudent, setEditingStudent] = useState(null);
   const [supervisorViewMode, setSupervisorViewMode] = useState('my_students');
   const [editingTeacher, setEditingTeacher] = useState(null);
@@ -491,7 +502,24 @@ function App() {
   }
 
   if (!user && unauthParentCode) {
-    return <ParentPortal studentCode={unauthParentCode} onLogout={() => setUnauthParentCode(null)} />;
+    return (
+      <ParentPortal
+        studentCode={unauthParentCode}
+        onLogout={() => {
+          setUnauthParentCode(null);
+          try {
+            const url = new URL(window.location.href);
+            if (url.searchParams.has('code') || url.searchParams.has('parentCode')) {
+              url.searchParams.delete('code');
+              url.searchParams.delete('parentCode');
+              window.history.replaceState({}, '', url.pathname + url.search);
+            }
+          } catch {
+            // ignore
+          }
+        }}
+      />
+    );
   }
 
   // Handlers
@@ -1489,7 +1517,17 @@ function App() {
               </div>
               <div>
                 <h3 className="text-3xl font-bold">{student.name}</h3>
-                <p className="opacity-80">كود المتابعة: {student.code}</p>
+                <div className="flex flex-wrap items-center gap-3 mt-1">
+                  <p className="opacity-80">كود المتابعة: <span className="font-mono font-bold">{student.code}</span></p>
+                  <button
+                    type="button"
+                    onClick={() => setShowParentCodeStudents([student])}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-white/20 hover:bg-white/30 text-white text-xs font-bold border border-white/25 transition-all"
+                  >
+                    <QrCode size={14} />
+                    <span>طباعة كود الوالدين + QR</span>
+                  </button>
+                </div>
                 {student.birthDate && (
                   <p className="opacity-70 text-sm">
                     تاريخ الميلاد: {new Date(student.birthDate).toLocaleDateString('ar-EG', { year: 'numeric', month: 'long', day: 'numeric' })}
@@ -2546,8 +2584,18 @@ function App() {
     );
   };
 
-  const renderStudents = () => (
-    selectedStudentForDetails ? renderStudentDetails(selectedStudentForDetails) : (
+  const renderStudents = () => {
+    const visibleStudents = (studentStatusTab === 'active' ? students : abandonedStudents)
+      .filter(s => !(role === 'admin' || (role === 'supervisor' && supervisorViewMode === 'all_supervised')) || studentTabBranchFilter === 'All' || s.branch === studentTabBranchFilter)
+      .filter(s => !(role === 'admin' || (role === 'supervisor' && supervisorViewMode === 'all_supervised')) || studentTabTeacherFilter === 'All' || s.teacherId === studentTabTeacherFilter)
+      .filter(s => studentTabLevelFilter === 'All' || s.level === studentTabLevelFilter)
+      .filter(s =>
+        (s.name || '').includes(studentSearch) ||
+        (s.code || '').includes(studentSearch)
+      );
+
+    return (
+      selectedStudentForDetails ? renderStudentDetails(selectedStudentForDetails) : (
       <div className="space-y-4">
         {/* Top Header: Title & Segmented Status Toggle */}
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b pb-4">
@@ -2665,6 +2713,17 @@ function App() {
                 <option value="all_supervised">جميع طلبة الأقسام المشرف عليها</option>
               </select>
             )}
+            {studentStatusTab === 'active' && visibleStudents.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowParentCodeStudents(visibleStudents)}
+                className="flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-sm transition-colors w-full sm:w-auto"
+                title="طباعة بطاقات الأكواد ورموز QR لجميع الطلبة الظاهرين لتسليمها للأولياء"
+              >
+                <QrCode size={17} />
+                <span>طباعة أكواد الأولياء ({visibleStudents.length})</span>
+              </button>
+            )}
             <button 
               onClick={() => {
                 setEditingStudent(null);
@@ -2694,15 +2753,7 @@ function App() {
 
         {/* Display student list based on active/abandoned tab */}
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {(studentStatusTab === 'active' ? students : abandonedStudents)
-            .filter(s => !(role === 'admin' || (role === 'supervisor' && supervisorViewMode === 'all_supervised')) || studentTabBranchFilter === 'All' || s.branch === studentTabBranchFilter)
-            .filter(s => !(role === 'admin' || (role === 'supervisor' && supervisorViewMode === 'all_supervised')) || studentTabTeacherFilter === 'All' || s.teacherId === studentTabTeacherFilter)
-            .filter(s => studentTabLevelFilter === 'All' || s.level === studentTabLevelFilter)
-            .filter(s => 
-              (s.name || '').includes(studentSearch) || 
-              (s.code || '').includes(studentSearch)
-            )
-            .map(student => {
+          {visibleStudents.map(student => {
               if (studentStatusTab === 'abandoned') {
                 const assignedTeacher = rawTeachers.find(t => t.id === student.teacherId);
                 return (
@@ -2823,6 +2874,14 @@ function App() {
                         استحسان
                       </button>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowParentCodeStudents([student])}
+                      className="w-full flex items-center justify-center gap-2 py-2 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors font-bold text-xs"
+                    >
+                      <QrCode size={15} />
+                      <span>طباعة كود الوالدين (QR + رابط + شرح)</span>
+                    </button>
                     <div className="flex gap-2">
                       <button 
                         onClick={() => {
@@ -2848,7 +2907,7 @@ function App() {
                 </div>
               );
             })}
-          {((studentStatusTab === 'active' ? students : abandonedStudents).length === 0) && (
+          {visibleStudents.length === 0 && (
             <div className={`col-span-full py-16 text-center border-2 border-dashed rounded-2xl ${
               studentStatusTab === 'abandoned' ? 'border-rose-200 bg-rose-50/20 text-rose-800' : 'text-gray-400'
             }`}>
@@ -3123,7 +3182,8 @@ function App() {
         )}
       </div>
     )
-  );
+    );
+  };
 
   const renderAttendance = () => {
     // 1. Daily Students Filtering
@@ -4332,23 +4392,52 @@ function App() {
             <div className="text-sm text-gray-400">
                <p>يمكنك الحصول على كود الطالب من خلال المعلم</p>
             </div>
+
+            {students.length > 0 && (
+              <div className="card border border-emerald-200 bg-emerald-50/40 p-5 text-right space-y-3">
+                <div className="flex items-center gap-2 text-emerald-900 font-bold text-sm">
+                  <QrCode size={18} className="text-emerald-700" />
+                  <span>طباعة بطاقات الدخول لأولياء الأمور (الكود + QR + الشرح + الرابط)</span>
+                </div>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  يمكنك طباعة بطاقة متكاملة لكل طالب أو لجميع الطلبة دفعة واحدة لتسليمها لأولياء الأمور، تتضمن الكود الخاص، رمز الاستجابة السريعة (QR)، رابط المنصة، وشرح خطوات الدخول.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setShowParentCodeStudents(students)}
+                  className="w-full py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-colors shadow-sm"
+                >
+                  <Printer size={15} />
+                  <span>فتح أداة طباعة أكواد الأولياء ({students.length} طالب)</span>
+                </button>
+              </div>
+            )}
          </div>
        ) : (
          <div className="space-y-6">
-            <div className="flex justify-between items-center no-print">
+            <div className="flex flex-wrap justify-between items-center gap-2 no-print">
                <button 
                   onClick={() => setSelectedParentStudent(null)}
                   className="text-primary flex items-center gap-2 hover:underline"
                >
                   ← العودة للبحث
                </button>
-               <button 
-                  onClick={() => window.print()}
-                  className="bg-gray-100 text-gray-700 px-4 py-2 rounded-lg hover:bg-gray-200 transition-colors flex items-center gap-2 text-sm font-bold"
-               >
-                  <Printer size={16} />
-                  طباعة التقرير
-               </button>
+               <div className="flex items-center gap-2">
+                 <button 
+                    onClick={() => setShowParentCodeStudents([selectedParentStudent])}
+                    className="bg-emerald-50 text-emerald-800 border border-emerald-200 px-3.5 py-2 rounded-lg hover:bg-emerald-100 transition-colors flex items-center gap-2 text-sm font-bold"
+                 >
+                    <QrCode size={16} />
+                    طباعة بطاقة الكود + QR
+                 </button>
+                 <button 
+                    onClick={() => window.print()}
+                    className="bg-gray-100 text-gray-700 px-4 py-2 rounded-lg hover:bg-gray-200 transition-colors flex items-center gap-2 text-sm font-bold"
+                 >
+                    <Printer size={16} />
+                    طباعة التقرير
+                 </button>
+               </div>
             </div>
             <div className="card bg-primary text-white">
                <h3 className="text-xl font-bold">{selectedParentStudent.name}</h3>
@@ -5269,6 +5358,13 @@ function App() {
         <PraiseCard 
           student={showPraiseCard} 
           onClose={() => setShowPraiseCard(null)} 
+        />
+      )}
+      {showParentCodeStudents && (
+        <ParentCodeCard
+          students={showParentCodeStudents}
+          teachers={rawTeachers}
+          onClose={() => setShowParentCodeStudents(null)}
         />
       )}
     </div>

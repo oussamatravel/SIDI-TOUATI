@@ -204,6 +204,34 @@ body.dark {
   border-color: #1f303e !important;
 }
 
+/* Preserve crisp paper preview appearance inside modals even in Dark Mode */
+.dark .paper-preview,
+.dark .paper-preview .bg-white {
+  background-color: #ffffff !important;
+  color: #0f172a !important;
+}
+.dark .paper-preview .bg-slate-50 {
+  background-color: #f8fafc !important;
+}
+.dark .paper-preview .bg-slate-100 {
+  background-color: #f1f5f9 !important;
+}
+.dark .paper-preview .text-slate-900 {
+  color: #0f172a !important;
+}
+.dark .paper-preview .text-slate-700 {
+  color: #334155 !important;
+}
+.dark .paper-preview .text-slate-600 {
+  color: #475569 !important;
+}
+.dark .paper-preview .text-slate-500 {
+  color: #64748b !important;
+}
+.dark .paper-preview .border-slate-200 {
+  border-color: #e2e8f0 !important;
+}
+
 /* RTL Specific Overrides if needed */
 .rtl-flip {
   transform: scaleX(-1);
