@@ -26,7 +26,7 @@ import { collection, doc, setDoc, deleteDoc } from 'firebase/firestore';
 import { format } from 'date-fns';
 import * as XLSX from 'xlsx-js-style';
 
-const SCHOOL_YEARS = ['2024-2025', '2025-2026', '2026-2027', '2027-2028'];
+const SCHOOL_YEARS = ['2025-2026', '2026-2027', '2027-2028', '2028-2029'];
 
 export default function SubscriptionsTab({
   user,
@@ -41,10 +41,11 @@ export default function SubscriptionsTab({
 }) {
   const todayStr = format(new Date(), 'yyyy-MM-dd');
 
-  const [selectedYear, setSelectedYear] = useState('2025-2026');
+  const [selectedYear, setSelectedYear] = useState('2026-2027');
   const [statusFilter, setStatusFilter] = useState('All');
   const [branchFilter, setBranchFilter] = useState('All');
   const [levelFilter, setLevelFilter] = useState('All');
+  const [groupFilter, setGroupFilter] = useState('All');
   const [teacherFilter, setTeacherFilter] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [defaultAmount, setDefaultAmount] = useState(2000);
@@ -78,12 +79,30 @@ export default function SubscriptionsTab({
     notes: ''
   });
 
+  // Helper for multi-teacher student lookup
+  const getStudentTeacherIdsList = (student) => {
+    const arr = [];
+    if (student?.teacherId) arr.push(student.teacherId);
+    if (Array.isArray(student?.teacherIds)) {
+      student.teacherIds.forEach(id => {
+        if (id && !arr.includes(id)) arr.push(id);
+      });
+    }
+    return arr;
+  };
+
   // Map of studentId -> subscription for the selected school year
+  // Preserves existing 2025-2026 (or un-yeared) active records seamlessly under 2026-2027
   const subMap = useMemo(() => {
     const map = {};
     subscriptions.forEach(sub => {
-      if (sub.year === selectedYear) {
+      const subYear = sub.year || sub.academicYear;
+      if (subYear === selectedYear) {
         map[sub.studentId] = sub;
+      } else if (selectedYear === '2026-2027' && (subYear === '2025-2026' || !subYear)) {
+        if (!map[sub.studentId]) {
+          map[sub.studentId] = sub;
+        }
       }
     });
     return map;
@@ -148,12 +167,13 @@ export default function SubscriptionsTab({
     };
   }, [students, subMap, defaultAmount, todayStr, filterSpecificDate]);
 
-  // Filter students by Search, Branch, Level, Teacher, Status, and Payment Date
+  // Filter students by Search, Branch, Level, Group, Teacher, Status, and Payment Date
   const filteredStudents = useMemo(() => {
     return students.filter(student => {
       if (branchFilter !== 'All' && student.branch !== branchFilter) return false;
       if (levelFilter !== 'All' && student.level !== levelFilter) return false;
-      if (teacherFilter !== 'All' && student.teacherId !== teacherFilter) return false;
+      if (groupFilter !== 'All' && (student.shariaGroup || '') !== groupFilter) return false;
+      if (teacherFilter !== 'All' && !getStudentTeacherIdsList(student).includes(teacherFilter)) return false;
       
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
@@ -187,7 +207,7 @@ export default function SubscriptionsTab({
 
       return true;
     });
-  }, [students, subMap, branchFilter, levelFilter, teacherFilter, searchQuery, statusFilter, dateFilterType, todayStr, filterSpecificDate, filterDateFrom, filterDateTo]);
+  }, [students, subMap, branchFilter, levelFilter, groupFilter, teacherFilter, searchQuery, statusFilter, dateFilterType, todayStr, filterSpecificDate, filterDateFrom, filterDateTo]);
 
   // Total for currently filtered students
   const filteredTotalCollected = useMemo(() => {
@@ -299,7 +319,7 @@ export default function SubscriptionsTab({
 
     try {
       setLoadingAction(true);
-      const subId = `${currentStudent.id}_${selectedYear}`;
+      const subId = currentSub?.id || `${currentStudent.id}_${selectedYear}`;
       
       const subData = {
         studentId: currentStudent.id,
@@ -316,6 +336,7 @@ export default function SubscriptionsTab({
         branch: currentStudent.branch || '',
         level: currentStudent.level || '',
         teacherId: currentStudent.teacherId || '',
+        teacherIds: currentStudent.teacherIds || (currentStudent.teacherId ? [currentStudent.teacherId] : []),
         updatedAt: new Date().toISOString()
       };
 
@@ -363,15 +384,17 @@ export default function SubscriptionsTab({
         if (status === 'paid') statusAr = 'تم الدفع بالكامل';
         if (status === 'partial') statusAr = 'دفع جزئي';
 
-        const teacher = rawTeachers.find(t => t.id === s.teacherId);
+        const assignedTeachers = getStudentTeacherIdsList(s)
+          .map(tid => rawTeachers.find(t => t.id === tid)?.name)
+          .filter(Boolean);
 
         return {
           'الرقم': index + 1,
           'كود الطالب': s.code || '-',
           'اسم الطالب': s.name || '',
-          'المستوى': s.level || '',
+          'المستوى': s.shariaGroup ? `${s.level || ''} (${s.shariaGroup})` : (s.level || ''),
           'المدرسة / الفرع': s.branch || '',
-          'الأستاذ المشرف': teacher ? teacher.name : '-',
+          'الأستاذ المشرف': assignedTeachers.length > 0 ? assignedTeachers.join('، ') : '-',
           'السنة الدراسية': selectedYear,
           'حالة الاشتراك': statusAr,
           'المبلغ المستحق (د.ج)': sub ? (sub.amount ?? defaultAmount) : defaultAmount,
@@ -770,7 +793,7 @@ export default function SubscriptionsTab({
             />
           </div>
 
-          {(role === 'admin' || role === 'supervisor') && (
+          {(role === 'admin' || role === 'supervisor' || role === 'accountant') && (
             <div>
               <select
                 value={branchFilter}
@@ -791,7 +814,12 @@ export default function SubscriptionsTab({
           <div>
             <select
               value={levelFilter}
-              onChange={(e) => setLevelFilter(e.target.value)}
+              onChange={(e) => {
+                setLevelFilter(e.target.value);
+                if (e.target.value !== 'العلوم الشرعية' && e.target.value !== 'All') {
+                  setGroupFilter('All');
+                }
+              }}
               className="w-full px-3 py-2 text-sm bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-emerald-500 outline-none font-medium text-gray-700"
             >
               <option value="All">جميع المستويات</option>
@@ -801,7 +829,22 @@ export default function SubscriptionsTab({
             </select>
           </div>
 
-          {(role === 'admin' || role === 'supervisor') && (
+          {(levelFilter === 'العلوم الشرعية' || students.some(s => s.shariaGroup)) && (
+            <div>
+              <select
+                value={groupFilter}
+                onChange={(e) => setGroupFilter(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-purple-50 border border-purple-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-purple-500 outline-none font-bold text-purple-800"
+              >
+                <option value="All">جميع أفواج العلوم الشرعية</option>
+                {Array.from(new Set(students.map(s => s.shariaGroup).filter(Boolean))).map(grp => (
+                  <option key={grp} value={grp}>{grp}</option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {(role === 'admin' || role === 'supervisor' || role === 'accountant') && (
             <div>
               <select
                 value={teacherFilter}
@@ -810,7 +853,7 @@ export default function SubscriptionsTab({
               >
                 <option value="All">جميع الأساتذة</option>
                 {rawTeachers
-                  .filter(t => branchFilter === 'All' || t.branch === branchFilter)
+                  .filter(t => branchFilter === 'All' || t.branch === branchFilter || (Array.isArray(t.branches) && t.branches.includes(branchFilter)))
                   .map(t => (
                     <option key={t.id} value={t.id}>{t.name}</option>
                   ))}
@@ -862,7 +905,9 @@ export default function SubscriptionsTab({
                 {filteredStudents.map((student) => {
                   const sub = subMap[student.id];
                   const status = sub ? sub.status : 'unpaid';
-                  const teacher = rawTeachers.find(t => t.id === student.teacherId);
+                  const assignedTeachers = getStudentTeacherIdsList(student)
+                    .map(tid => rawTeachers.find(t => t.id === tid))
+                    .filter(Boolean);
                   const isPaid = status === 'paid';
                   const isPartial = status === 'partial';
 
@@ -881,15 +926,24 @@ export default function SubscriptionsTab({
 
                       {/* Level & Branch */}
                       <td className="py-3.5 px-4 text-xs">
-                        <span className="inline-block px-2.5 py-0.5 bg-gray-100 text-gray-700 rounded-md font-semibold mb-1">
-                          {student.level || 'غير محدد'}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1 mb-1">
+                          <span className="inline-block px-2.5 py-0.5 bg-gray-100 text-gray-700 rounded-md font-semibold">
+                            {student.level || 'غير محدد'}
+                          </span>
+                          {student.shariaGroup && (
+                            <span className="inline-block px-2 py-0.5 bg-purple-100 text-purple-800 rounded-md font-bold text-[10px]">
+                              {student.shariaGroup}
+                            </span>
+                          )}
+                        </div>
                         <div className="text-gray-500">{student.branch || '-'}</div>
                       </td>
 
                       {/* Teacher */}
                       <td className="py-3.5 px-4 text-xs text-gray-600">
-                        {teacher ? teacher.name : '-'}
+                        {assignedTeachers.length > 0
+                          ? assignedTeachers.map(t => t.name).join('، ')
+                          : '-'}
                       </td>
 
                       {/* Status */}

@@ -80,6 +80,35 @@ import SubscriptionsTab from './components/SubscriptionsTab';
 
 export const SCHOOL_BRANCHES = ['Ecole Edimco', 'Ecole Ighil Elbordj', 'Ecole Ritaj'];
 export const STUDENT_LEVELS = ['ما قبل التمدرس', 'ابتدائي', 'متوسط', 'ثانوي', 'قسم إكمالي ثانوي ذكور', 'قسم إكمالي ثانوي إناث', 'كبار', 'محو الأمية الأول', 'محو الأمية الثاني', 'محو الأمية الثالث', 'العلوم الشرعية', 'قسم التأهيل للإجازة', 'الإجازة'];
+export const SHARIA_GROUPS = ['المجموعة 1', 'المجموعة 2', 'المجموعة 3', 'المجموعة 4', 'المجموعة 5'];
+
+const getStudentTeacherIds = (student) => {
+  if (!student) return [];
+  return Array.from(new Set([
+    student.teacherId,
+    ...(Array.isArray(student.teacherIds) ? student.teacherIds : [])
+  ].map(id => (id ? String(id).trim() : '')).filter(Boolean)));
+};
+
+const getTeacherBranches = (teacher) => {
+  if (!teacher) return [];
+  return Array.from(new Set([
+    teacher.branch,
+    ...(Array.isArray(teacher.branches) ? teacher.branches : [])
+  ].filter(Boolean)));
+};
+
+const getTeacherLevels = (teacher) => {
+  if (!teacher) return [];
+  const sup = Array.isArray(teacher.supervisedLevel)
+    ? teacher.supervisedLevel
+    : (teacher.supervisedLevel ? [teacher.supervisedLevel] : []);
+  return Array.from(new Set([
+    teacher.level,
+    ...(Array.isArray(teacher.levels) ? teacher.levels : []),
+    ...sup
+  ].filter(Boolean)));
+};
 
 function App() {
   const { user, role, logout } = useAuth();
@@ -150,6 +179,7 @@ function App() {
   const [studentTabBranchFilter, setStudentTabBranchFilter] = useState('All');
   const [studentTabTeacherFilter, setStudentTabTeacherFilter] = useState('All');
   const [studentTabLevelFilter, setStudentTabLevelFilter] = useState('All');
+  const [studentTabGroupFilter, setStudentTabGroupFilter] = useState('All');
 
   // Filters & Views for Attendance Tab
   const [attendanceViewMode, setAttendanceViewMode] = useState('daily'); // 'daily' | 'history'
@@ -157,6 +187,7 @@ function App() {
   const [attendanceTeacherFilter, setAttendanceTeacherFilter] = useState('All');
   const [attendanceBranchFilter, setAttendanceBranchFilter] = useState('All');
   const [attendanceLevelFilter, setAttendanceLevelFilter] = useState('All');
+  const [attendanceGroupFilter, setAttendanceGroupFilter] = useState('All');
   const [attendanceHistoryStatusFilter, setAttendanceHistoryStatusFilter] = useState('All');
   const [attendanceHistoryFromDate, setAttendanceHistoryFromDate] = useState('');
   const [attendanceHistoryToDate, setAttendanceHistoryToDate] = useState('');
@@ -172,6 +203,7 @@ function App() {
     name: '',
     birthDate: '',
     level: 'ابتدائي',
+    shariaGroup: '',
     branch: SCHOOL_BRANCHES[0],
     parentName: '',
     parentEmail: '',
@@ -179,6 +211,8 @@ function App() {
     motherPhone: '',
     spousePhone: '',
     notes: '',
+    teacherId: '',
+    teacherIds: [],
     code: Math.random().toString(36).substring(2, 8).toUpperCase()
   });
 
@@ -187,7 +221,9 @@ function App() {
     email: '', 
     password: '', 
     branch: SCHOOL_BRANCHES[0],
+    branches: [SCHOOL_BRANCHES[0]],
     level: STUDENT_LEVELS[0],
+    levels: [STUDENT_LEVELS[0]],
     role: 'teacher',
     supervisedLevel: [STUDENT_LEVELS[0]]
   });
@@ -223,6 +259,9 @@ function App() {
     fromAyah: '',
     toAyah: '',
     hizb: '',
+    fromHizbRange: '',
+    toHizbRange: '',
+    selectedHizbs: [],
     fromThuman: '1',
     toThuman: '8',
     isFullSurah: false,
@@ -266,13 +305,13 @@ function App() {
   const isStudentOwnedByTeacher = useCallback((student) => {
     if (!student || !user) return false;
     const teacherIdsLower = myTeacherIds.map(id => id.toLowerCase());
-    const stTeacherId = String(student.teacherId || '').trim().toLowerCase();
+    const stTeacherIds = getStudentTeacherIds(student).map(id => id.toLowerCase());
     const userEmailLower = (user.email || '').trim().toLowerCase();
     const stTeacherEmail = String(student.teacherEmail || '').trim().toLowerCase();
 
-    if (stTeacherId && teacherIdsLower.includes(stTeacherId)) return true;
+    if (stTeacherIds.some(tid => teacherIdsLower.includes(tid))) return true;
     if (userEmailLower && stTeacherEmail && stTeacherEmail === userEmailLower) return true;
-    if (!stTeacherId && user.name && String(student.teacherName || '').trim() === String(user.name).trim()) return true;
+    if (stTeacherIds.length === 0 && user.name && String(student.teacherName || '').trim() === String(user.name).trim()) return true;
     return false;
   }, [user, myTeacherIds]);
 
@@ -280,16 +319,19 @@ function App() {
   useEffect(() => {
     if (!user) return;
 
-    const levels = Array.isArray(user.supervisedLevel)
-      ? user.supervisedLevel
-      : (user.supervisedLevel ? [user.supervisedLevel] : []);
+    const levels = getTeacherLevels(user);
+    const accountantBranches = getTeacherBranches(user);
 
     let unsubscribeFallback = () => {};
     let unsubscribeFallbackLevels = () => {};
 
     const applyStudentDocs = (docs) => {
       let filtered = docs;
-      if (role === 'supervisor') {
+      if (role === 'accountant') {
+        if (accountantBranches.length > 0) {
+          filtered = docs.filter(s => accountantBranches.includes(s.branch));
+        }
+      } else if (role === 'supervisor') {
         filtered = docs.filter(s => isStudentOwnedByTeacher(s) || levels.includes(s.level));
       } else if (role !== 'admin') {
         filtered = docs.filter(s => isStudentOwnedByTeacher(s));
@@ -394,7 +436,9 @@ function App() {
     const unsubscribeTeach = onSnapshot(qT, (snapshot) => {
       let docs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
       if (role === 'supervisor') {
-        docs = docs.filter(d => levels.includes(d.level) || myTeacherIds.includes(d.id));
+        docs = docs.filter(d => getTeacherLevels(d).some(l => levels.includes(l)) || myTeacherIds.includes(d.id));
+      } else if (role === 'accountant' && accountantBranches.length > 0) {
+        docs = docs.filter(d => getTeacherBranches(d).some(b => accountantBranches.includes(b)));
       }
       setRawTeachers(docs);
     }, (error) => {
@@ -457,14 +501,14 @@ function App() {
       let filteredTeachers = rawTeachers;
       if (adminBranchFilter !== 'All') {
         currentStudents = rawStudents.filter(s => s.branch === adminBranchFilter);
-        filteredTeachers = rawTeachers.filter(t => t.branch === adminBranchFilter);
+        filteredTeachers = rawTeachers.filter(t => getTeacherBranches(t).includes(adminBranchFilter));
       } else {
         currentStudents = rawStudents;
       }
       setTeachers(filteredTeachers);
 
       if (adminTeacherFilter !== 'All') {
-        currentStudents = currentStudents.filter(s => s.teacherId === adminTeacherFilter);
+        currentStudents = currentStudents.filter(s => getStudentTeacherIds(s).includes(adminTeacherFilter));
       }
 
       const activeStudents = currentStudents.filter(s => !s.abandoned);
@@ -487,9 +531,9 @@ function App() {
         setSubscriptions(rawSubscriptions);
       }
     } else {
-      if (role === 'supervisor') {
+      if (role === 'supervisor' || role === 'accountant') {
         setTeachers(rawTeachers);
-        if (supervisorViewMode === 'my_students') {
+        if (role === 'supervisor' && supervisorViewMode === 'my_students') {
           currentStudents = currentStudents.filter(s => isStudentOwnedByTeacher(s));
         }
       }
@@ -637,11 +681,24 @@ function App() {
   const handleAddStudent = async (e) => {
     e.preventDefault();
     try {
+      const explicitIds = Array.isArray(newStudent.teacherIds) ? newStudent.teacherIds.filter(Boolean) : [];
+      let finalTeacherIds = explicitIds;
+      if (finalTeacherIds.length === 0) {
+        if (role === 'admin') {
+          finalTeacherIds = newStudent.teacherId ? [newStudent.teacherId] : [user.uid];
+        } else if (editingStudent) {
+          const existingIds = getStudentTeacherIds(editingStudent);
+          finalTeacherIds = existingIds.length > 0 ? existingIds : [newStudent.teacherId || user.uid];
+        } else {
+          finalTeacherIds = [user.uid];
+        }
+      }
+
       const studentData = {
         ...newStudent,
-        teacherId: role === 'admin'
-          ? (newStudent.teacherId || user.uid)
-          : (editingStudent ? (editingStudent.teacherId || newStudent.teacherId || user.uid) : user.uid),
+        teacherId: finalTeacherIds[0] || user.uid,
+        teacherIds: finalTeacherIds,
+        shariaGroup: newStudent.level === 'العلوم الشرعية' ? (newStudent.shariaGroup || '').trim() : '',
         branch: newStudent.branch || SCHOOL_BRANCHES[0],
         updatedAt: new Date().toISOString()
       };
@@ -662,6 +719,7 @@ function App() {
         name: '', 
         birthDate: '', 
         level: 'ابتدائي',
+        shariaGroup: '',
         branch: user?.branch || SCHOOL_BRANCHES[0],
         parentName: '', 
         parentEmail: '',
@@ -670,6 +728,7 @@ function App() {
         spousePhone: '',
         notes: '', 
         teacherId: '',
+        teacherIds: [],
         code: Math.random().toString(36).substring(2, 8).toUpperCase() 
       });
     } catch (error) {
@@ -876,8 +935,46 @@ function App() {
     if (!newReview.studentId) return;
     if (newReview.memoType === 'surah' && !newReview.surah) return;
     if (newReview.memoType === 'hizb' && !newReview.hizb) return;
-    
+
     try {
+      if (newReview.memoType === 'hizb_range') {
+        const picked = new Set(Array.isArray(newReview.selectedHizbs) ? newReview.selectedHizbs.map(Number) : []);
+        if (newReview.fromHizbRange && newReview.toHizbRange) {
+          const from = parseInt(newReview.fromHizbRange, 10);
+          const to = parseInt(newReview.toHizbRange, 10);
+          if (from > to) {
+            alert("تأكد أن الحزب الأول أصغر أو يساوي الحزب الثاني");
+            return;
+          }
+          for (let h = from; h <= to; h++) picked.add(h);
+        }
+        const hizbList = Array.from(picked).filter(h => h >= 1 && h <= 60).sort((a, b) => a - b);
+        if (hizbList.length === 0) {
+          alert("يرجى اختيار حزب واحد على الأقل للمراجعة");
+          return;
+        }
+        const assignedNow = new Date().toISOString();
+        for (const h of hizbList) {
+          await addDoc(collection(db, "reviews"), {
+            studentId: newReview.studentId,
+            surah: null,
+            fromAyah: null,
+            toAyah: null,
+            hizb: h,
+            fromThuman: 1,
+            toThuman: 8,
+            memoType: 'hizb',
+            status: 'pending',
+            teacherId: user.uid,
+            assignedDate: assignedNow,
+            completedDate: null
+          });
+        }
+        setNewReview({ studentId: '', surah: '', fromAyah: '', toAyah: '', isFullSurah: false, memoType: 'surah', hizb: '', fromHizbRange: '', toHizbRange: '', selectedHizbs: [], fromThuman: '1', toThuman: '8', status: 'pending' });
+        alert(`تمت جدولة مراجعة ${hizbList.length} أحزاب بنجاح`);
+        return;
+      }
+
       await addDoc(collection(db, "reviews"), {
         studentId: newReview.studentId,
         surah: newReview.memoType === 'surah' ? newReview.surah : null,
@@ -892,7 +989,7 @@ function App() {
         assignedDate: new Date().toISOString(),
         completedDate: null
       });
-      setNewReview({ studentId: '', surah: '', fromAyah: '', toAyah: '', isFullSurah: false, memoType: 'surah', hizb: '', fromThuman: '1', toThuman: '8', status: 'pending' });
+      setNewReview({ studentId: '', surah: '', fromAyah: '', toAyah: '', isFullSurah: false, memoType: 'surah', hizb: '', fromHizbRange: '', toHizbRange: '', selectedHizbs: [], fromThuman: '1', toThuman: '8', status: 'pending' });
       alert("تم جدولة المراجعة بنجاح");
     } catch (error) {
       console.error("Assign Review Error:", error);
@@ -981,18 +1078,35 @@ function App() {
   const handleSaveTeacher = async (e) => {
     e.preventDefault();
     try {
+      const selectedBranches = Array.isArray(newTeacher.branches) && newTeacher.branches.length > 0
+        ? newTeacher.branches
+        : [newTeacher.branch || SCHOOL_BRANCHES[0]];
+      const selectedLevels = newTeacher.role === 'supervisor'
+        ? (Array.isArray(newTeacher.supervisedLevel) && newTeacher.supervisedLevel.length > 0
+            ? newTeacher.supervisedLevel
+            : [newTeacher.level || STUDENT_LEVELS[0]])
+        : (Array.isArray(newTeacher.levels) && newTeacher.levels.length > 0
+            ? newTeacher.levels
+            : [newTeacher.level || STUDENT_LEVELS[0]]);
+
+      const teacherPayload = {
+        name: newTeacher.name,
+        email: newTeacher.email,
+        role: newTeacher.role || 'teacher',
+        branch: selectedBranches[0],
+        branches: selectedBranches,
+        level: (newTeacher.role === 'accountant' || newTeacher.role === 'admin') ? '' : selectedLevels[0],
+        levels: (newTeacher.role === 'accountant' || newTeacher.role === 'admin') ? [] : selectedLevels,
+        supervisedLevel: newTeacher.role === 'supervisor' ? selectedLevels : null,
+      };
+
       if (editingTeacher) {
         // Update existing teacher
         await updateDoc(doc(db, "teachers", editingTeacher), {
-          name: newTeacher.name,
-          email: newTeacher.email,
-          branch: newTeacher.branch,
-          level: newTeacher.level,
-          role: newTeacher.role,
-          supervisedLevel: newTeacher.role === 'supervisor' ? newTeacher.supervisedLevel : null,
+          ...teacherPayload,
           updatedAt: new Date().toISOString()
         });
-        alert("تم تحديث بيانات المعلم بنجاح");
+        alert("تم تحديث بيانات الحساب بنجاح");
       } else {
         // Add new teacher
         if (!newTeacher.email || !newTeacher.password) return;
@@ -1011,22 +1125,27 @@ function App() {
 
         // Add to Firestore
         await setDoc(doc(db, "teachers", teacherUid), {
-          name: newTeacher.name,
-          email: newTeacher.email,
-          role: newTeacher.role || 'teacher',
-          branch: newTeacher.branch,
-          level: newTeacher.level,
-          supervisedLevel: newTeacher.role === 'supervisor' ? newTeacher.supervisedLevel : null,
+          ...teacherPayload,
           createdAt: new Date().toISOString()
         });
 
         // Cleanup secondary app
         await deleteApp(secondaryApp);
-        alert("تم إضافة المعلم بنجاح");
+        alert("تم إضافة الحساب بنجاح");
       }
       
       setEditingTeacher(null);
-      setNewTeacher({ name: '', email: '', password: '', branch: SCHOOL_BRANCHES[0], level: STUDENT_LEVELS[0], role: 'teacher', supervisedLevel: [STUDENT_LEVELS[0]] });
+      setNewTeacher({
+        name: '',
+        email: '',
+        password: '',
+        branch: SCHOOL_BRANCHES[0],
+        branches: [SCHOOL_BRANCHES[0]],
+        level: STUDENT_LEVELS[0],
+        levels: [STUDENT_LEVELS[0]],
+        role: 'teacher',
+        supervisedLevel: [STUDENT_LEVELS[0]]
+      });
     } catch (error) {
       console.error("Teacher Saving Error:", error);
       alert("خطأ: " + error.message);
@@ -1571,7 +1690,14 @@ function App() {
     const periodTotalAtt = periodAttendance.length;
     
     const badges = getStudentBadges(student.id);
-    const studentSub = (subscriptions || []).find(s => s.studentId === student.id && (s.academicYear === '2025-2026' || !s.academicYear)) || (subscriptions || []).find(s => s.studentId === student.id);
+    const studentSubs = (subscriptions || []).filter(s => s.studentId === student.id);
+    const studentSub =
+      studentSubs.find(s => (s.year || s.academicYear) === '2026-2027') ||
+      studentSubs.find(s => (s.year || s.academicYear) === '2025-2026' || (!s.year && !s.academicYear)) ||
+      studentSubs[0];
+    const studentTeachersList = getStudentTeacherIds(student)
+      .map(tid => rawTeachers.find(t => t.id === tid)?.name)
+      .filter(Boolean);
 
     return (
       <div className="space-y-6 animate-in fade-in duration-300">
@@ -1615,10 +1741,15 @@ function App() {
                   {/* Fallback for old data */}
                   {!student.fatherPhone && !student.motherPhone && student.phone && <span>📞 {student.phone}</span>}
                 </div>
-                <div className="mt-2 flex items-center gap-2">
+                <div className="mt-2 flex flex-wrap items-center gap-2">
                   <span className="bg-white/20 px-2 py-1 rounded text-sm">
-                    المستوى: {student.level || 'غير محدد'}
+                    المستوى: {student.level || 'غير محدد'}{student.shariaGroup ? ` (${student.shariaGroup})` : ''}
                   </span>
+                  {studentTeachersList.length > 0 && (
+                    <span className="bg-white/15 px-2.5 py-1 rounded text-xs font-bold">
+                      الأساتذة: {studentTeachersList.join(' • ')}
+                    </span>
+                  )}
                   {student.isRepeating && (
                     <span className="bg-red-500 text-white px-2 py-1 rounded text-sm font-bold animate-pulse">
                       معيد
@@ -1627,7 +1758,7 @@ function App() {
                   {studentSub && studentSub.status === 'paid' ? (
                     <span className="bg-emerald-600 text-white px-2.5 py-1 rounded-lg text-xs font-bold inline-flex items-center gap-1 shadow-sm">
                       <CheckCircle size={14} />
-                      الاشتراك: تم التسديد ({studentSub.amount || 0} د.ج)
+                      الاشتراك: تم التسديد ({(studentSub.paidAmount ?? studentSub.amount) || 0} د.ج)
                     </span>
                   ) : studentSub && studentSub.status === 'exempt' ? (
                     <span className="bg-blue-500 text-white px-2.5 py-1 rounded-lg text-xs font-bold inline-flex items-center gap-1 shadow-sm">
@@ -1957,10 +2088,19 @@ function App() {
     const memoGoodToday = memoToday.filter(m => m.status === 'good').length;
 
     // 3. Subscriptions Metrics
-    const currentYear = '2025-2026';
-    const yearSubs = subscriptions.filter(s => s.year === currentYear || !s.year);
+    const currentYear = '2026-2027';
+    const yearSubsMap = {};
+    subscriptions.forEach(s => {
+      const y = s.year || s.academicYear;
+      if (y === currentYear || y === '2025-2026' || !y) {
+        if (!yearSubsMap[s.studentId] || y === currentYear) {
+          yearSubsMap[s.studentId] = s;
+        }
+      }
+    });
+    const yearSubs = Object.values(yearSubsMap);
     const paidSubsCount = yearSubs.filter(s => s.status === 'paid').length;
-    const totalCollectedDzd = yearSubs.reduce((acc, s) => acc + (Number(s.paidAmount) || 0), 0);
+    const totalCollectedDzd = yearSubs.reduce((acc, s) => acc + (Number(s.paidAmount ?? s.amount) || 0), 0);
     const subRate = students.length > 0 ? Math.round((paidSubsCount / students.length) * 100) : 0;
 
     // 4. Quranic Milestone Metrics
@@ -2065,8 +2205,7 @@ function App() {
         priority: 'high',
         badge: `${pendingAbandonsCount} طلب حذف`,
         actionHandler: () => {
-          setStudentStatusTab('abandoned');
-          setActiveTab('students');
+          setActiveTab('abandoned');
         },
         message: `يوجد ${pendingAbandonsCount} طالب في قائمة المنقطعين بانتظار قرار الحذف النهائي من الإدارة.`
       });
@@ -2102,9 +2241,15 @@ function App() {
 
               <div>
                 <h1 className="text-2xl md:text-4xl font-black tracking-tight text-white flex items-center gap-3">
-                  <span>لوحة القيادة والمتابعة</span>
+                  <span>{role === 'accountant' ? 'لوحة المحاسبة المالية' : 'لوحة القيادة والمتابعة'}</span>
                   <span className="text-xs md:text-sm font-bold px-3 py-1 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 text-white shadow-sm">
-                    {role === 'admin' ? 'الإدارة العامة' : role === 'supervisor' ? 'الإشراف التربوي' : 'الأستاذ المعلم'}
+                    {role === 'admin'
+                      ? 'المدير العام (Super Admin)'
+                      : role === 'accountant'
+                        ? `محاسب فرع: ${getTeacherBranches(user).join(' • ') || 'الفرع'}`
+                        : role === 'supervisor'
+                          ? 'الإشراف التربوي'
+                          : 'الأستاذ المعلم'}
                   </span>
                 </h1>
                 <p className="text-xs md:text-sm text-slate-300 mt-1 max-w-2xl font-medium leading-relaxed">
@@ -2115,23 +2260,27 @@ function App() {
 
             {/* Quick Action Command Dock */}
             <div className="flex flex-wrap items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => setActiveTab('memorization')}
-                className="px-4 py-2.5 bg-gradient-to-r from-amber-400 via-amber-300 to-yellow-400 hover:from-amber-500 hover:to-yellow-500 text-amber-950 font-black rounded-2xl text-xs shadow-lg shadow-amber-500/25 transition-all active:scale-95 flex items-center gap-2"
-              >
-                <BookOpen size={16} />
-                <span>تسجيل تسميع</span>
-              </button>
+              {role !== 'accountant' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('memorization')}
+                    className="px-4 py-2.5 bg-gradient-to-r from-amber-400 via-amber-300 to-yellow-400 hover:from-amber-500 hover:to-yellow-500 text-amber-950 font-black rounded-2xl text-xs shadow-lg shadow-amber-500/25 transition-all active:scale-95 flex items-center gap-2"
+                  >
+                    <BookOpen size={16} />
+                    <span>تسجيل تسميع</span>
+                  </button>
 
-              <button
-                type="button"
-                onClick={() => setActiveTab('attendance')}
-                className="px-4 py-2.5 bg-white/10 hover:bg-white/20 text-white font-bold rounded-2xl text-xs backdrop-blur-md border border-white/20 transition-all active:scale-95 flex items-center gap-2"
-              >
-                <CalendarCheck size={16} className="text-emerald-400" />
-                <span>حضور اليوم</span>
-              </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('attendance')}
+                    className="px-4 py-2.5 bg-white/10 hover:bg-white/20 text-white font-bold rounded-2xl text-xs backdrop-blur-md border border-white/20 transition-all active:scale-95 flex items-center gap-2"
+                  >
+                    <CalendarCheck size={16} className="text-emerald-400" />
+                    <span>حضور اليوم</span>
+                  </button>
+                </>
+              )}
 
               <button
                 type="button"
@@ -2142,14 +2291,16 @@ function App() {
                 <span>الاشتراكات</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => setIsModalOpen(true)}
-                className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-2xl text-xs shadow-md shadow-emerald-600/30 transition-all active:scale-95 flex items-center gap-2"
-              >
-                <Plus size={16} />
-                <span>طالب جديد</span>
-              </button>
+              {role !== 'accountant' && (
+                <button
+                  type="button"
+                  onClick={() => setIsModalOpen(true)}
+                  className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-2xl text-xs shadow-md shadow-emerald-600/30 transition-all active:scale-95 flex items-center gap-2"
+                >
+                  <Plus size={16} />
+                  <span>طالب جديد</span>
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -2314,7 +2465,7 @@ function App() {
                     فضل تعلّم القرآن وتلاوته
                   </span>
                   <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-white/10 text-emerald-200">
-                    موسم 2025-2026
+                    موسم 2026-2027
                   </span>
                 </div>
                 
@@ -2586,7 +2737,7 @@ function App() {
               <div className="space-y-2.5">
                 {SCHOOL_BRANCHES.map(branch => {
                   const branchStudents = students.filter(s => s.branch === branch);
-                  const branchTeachers = rawTeachers.filter(t => t.branch === branch);
+                  const branchTeachers = rawTeachers.filter(t => t.role !== 'accountant' && getTeacherBranches(t).includes(branch));
                   return (
                     <div 
                       key={branch}
@@ -2659,10 +2810,16 @@ function App() {
   };
 
   const renderStudents = () => {
+    const availableShariaGroups = Array.from(new Set([
+      ...SHARIA_GROUPS,
+      ...students.map(s => s.shariaGroup).filter(Boolean)
+    ]));
+
     const visibleStudents = (studentStatusTab === 'active' ? students : abandonedStudents)
-      .filter(s => !(role === 'admin' || (role === 'supervisor' && supervisorViewMode === 'all_supervised')) || studentTabBranchFilter === 'All' || s.branch === studentTabBranchFilter)
-      .filter(s => !(role === 'admin' || (role === 'supervisor' && supervisorViewMode === 'all_supervised')) || studentTabTeacherFilter === 'All' || s.teacherId === studentTabTeacherFilter)
+      .filter(s => !(role === 'admin' || role === 'accountant' || (role === 'supervisor' && supervisorViewMode === 'all_supervised')) || studentTabBranchFilter === 'All' || s.branch === studentTabBranchFilter)
+      .filter(s => !(role === 'admin' || role === 'accountant' || (role === 'supervisor' && supervisorViewMode === 'all_supervised')) || studentTabTeacherFilter === 'All' || getStudentTeacherIds(s).includes(studentTabTeacherFilter))
       .filter(s => studentTabLevelFilter === 'All' || s.level === studentTabLevelFilter)
+      .filter(s => studentTabGroupFilter === 'All' || (s.shariaGroup || '') === studentTabGroupFilter)
       .filter(s =>
         (s.name || '').includes(studentSearch) ||
         (s.code || '').includes(studentSearch)
@@ -2734,7 +2891,7 @@ function App() {
               />
             </div>
             
-            {(role === 'admin' || (role === 'supervisor' && supervisorViewMode === 'all_supervised')) && (
+            {(role === 'admin' || role === 'accountant' || (role === 'supervisor' && supervisorViewMode === 'all_supervised')) && (
               <>
                 <select 
                   value={studentTabBranchFilter}
@@ -2757,7 +2914,7 @@ function App() {
                 >
                   <option value="All">جميع المعلمين</option>
                   {rawTeachers
-                    .filter(t => studentTabBranchFilter === 'All' || t.branch === studentTabBranchFilter)
+                    .filter(t => studentTabBranchFilter === 'All' || getTeacherBranches(t).includes(studentTabBranchFilter))
                     .map(t => (
                     <option key={t.id} value={t.id}>{t.name}</option>
                   ))}
@@ -2767,7 +2924,12 @@ function App() {
             
             <select 
               value={studentTabLevelFilter}
-              onChange={(e) => setStudentTabLevelFilter(e.target.value)}
+              onChange={(e) => {
+                setStudentTabLevelFilter(e.target.value);
+                if (e.target.value !== 'العلوم الشرعية' && e.target.value !== 'All') {
+                  setStudentTabGroupFilter('All');
+                }
+              }}
               className="px-4 py-2 border rounded-lg bg-gray-50 focus:ring-2 focus:ring-primary outline-none text-sm"
             >
               <option value="All">جميع المستويات</option>
@@ -2775,6 +2937,19 @@ function App() {
                 <option key={level} value={level}>{level}</option>
               ))}
             </select>
+
+            {(studentTabLevelFilter === 'العلوم الشرعية' || students.some(s => s.shariaGroup)) && (
+              <select
+                value={studentTabGroupFilter}
+                onChange={(e) => setStudentTabGroupFilter(e.target.value)}
+                className="px-4 py-2 border border-purple-200 rounded-lg bg-purple-50 focus:ring-2 focus:ring-purple-500 outline-none text-sm font-bold text-purple-800"
+              >
+                <option value="All">جميع أفواج العلوم الشرعية</option>
+                {availableShariaGroups.map(grp => (
+                  <option key={grp} value={grp}>{grp}</option>
+                ))}
+              </select>
+            )}
           </div>
           <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
             {role === 'supervisor' && (
@@ -2798,30 +2973,36 @@ function App() {
                 <span>طباعة أكواد الأولياء ({visibleStudents.length})</span>
               </button>
             )}
-            <button 
-              onClick={() => {
-                setEditingStudent(null);
-                setNewStudent({
-                  name: '',
-                  birthDate: '',
-                  level: 'ابتدائي',
-                  branch: user?.branch || SCHOOL_BRANCHES[0],
-                  parentName: '',
-                  parentEmail: '',
-                  fatherPhone: '',
-                  motherPhone: '',
-                  spousePhone: '',
-                  notes: '',
-                  teacherId: '',
-                  code: Math.random().toString(36).substring(2, 8).toUpperCase() 
-                });
-                setIsModalOpen(true);
-              }}
-              className="btn-primary w-full sm:w-auto"
-            >
-              <Plus size={18} />
-              إضافة طالب جديد
-            </button>
+            {role !== 'accountant' && (
+              <button 
+                onClick={() => {
+                  const userBranches = getTeacherBranches(user);
+                  const userLevels = getTeacherLevels(user);
+                  setEditingStudent(null);
+                  setNewStudent({
+                    name: '',
+                    birthDate: '',
+                    level: userLevels[0] || 'ابتدائي',
+                    shariaGroup: '',
+                    branch: userBranches[0] || SCHOOL_BRANCHES[0],
+                    parentName: '',
+                    parentEmail: '',
+                    fatherPhone: '',
+                    motherPhone: '',
+                    spousePhone: '',
+                    notes: '',
+                    teacherId: role === 'admin' ? '' : user.uid,
+                    teacherIds: role === 'admin' ? [] : [user.uid],
+                    code: Math.random().toString(36).substring(2, 8).toUpperCase() 
+                  });
+                  setIsModalOpen(true);
+                }}
+                className="btn-primary w-full sm:w-auto"
+              >
+                <Plus size={18} />
+                إضافة طالب جديد
+              </button>
+            )}
           </div>
         </div>
 
@@ -2895,6 +3076,9 @@ function App() {
 
               // Active Student Card
               const prog = calculateStudentProgress(student.id);
+              const assignedTeacherNames = getStudentTeacherIds(student)
+                .map(tid => rawTeachers.find(t => t.id === tid)?.name)
+                .filter(Boolean);
               return (
                 <div key={student.id} className="card hover:border-primary transition-colors group">
                   <div className="flex justify-between items-start mb-3">
@@ -2906,6 +3090,11 @@ function App() {
                           : student.age ? `العمر: ${student.age} سنة` : ''}
                         {student.level && ` - ${student.level}`}
                       </p>
+                      {student.shariaGroup && (
+                        <span className="inline-block mt-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-purple-100 text-purple-800 border border-purple-200">
+                          {student.shariaGroup}
+                        </span>
+                      )}
                     </div>
                     <div className="flex flex-col items-end gap-1">
                       <div className="bg-gray-100 px-2 py-1 rounded text-xs font-mono">
@@ -2929,6 +3118,11 @@ function App() {
                     {/* Fallback for old data */}
                     {!student.fatherPhone && !student.motherPhone && student.phone && <p>الهاتف: {student.phone}</p>}
                     <p className="text-xs text-primary font-medium">الأحزاب المحفوظة: {prog.totalHizbs}</p>
+                    {assignedTeacherNames.length > 0 && (
+                      <p className="text-xs text-slate-500">
+                        الأساتذة: <span className="font-bold text-slate-700">{assignedTeacherNames.join(' • ')}</span>
+                      </p>
+                    )}
                   </div>
                   
                   <div className="flex flex-col gap-2 pt-4 border-t">
@@ -2956,27 +3150,33 @@ function App() {
                       <QrCode size={15} />
                       <span>طباعة كود الوالدين (QR + رابط + شرح)</span>
                     </button>
-                    <div className="flex gap-2">
-                      <button 
-                        onClick={() => {
-                          setEditingStudent(student);
-                          setNewStudent(student);
-                          setIsModalOpen(true);
-                        }}
-                        className="flex-1 flex items-center justify-center gap-1 py-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors text-xs"
-                      >
-                        <Edit2 size={14} />
-                        تعديل
-                      </button>
-                      <button 
-                        onClick={() => handleOpenAbandonModal(student)}
-                        className="flex-1 flex items-center justify-center gap-1 py-2 text-rose-600 hover:bg-rose-50 rounded-lg transition-colors text-xs font-bold"
-                        title={role === 'admin' ? 'حذف أو تسجيل انقطاع' : 'تسجيل انقطاع الطالب وإحالته للإدارة'}
-                      >
-                        <UserMinus size={14} />
-                        {role === 'admin' ? 'حذف / انقطاع' : 'تسجيل انقطاع'}
-                      </button>
-                    </div>
+                    {role !== 'accountant' && (
+                      <div className="flex gap-2">
+                        <button 
+                          onClick={() => {
+                            setEditingStudent(student);
+                            setNewStudent({
+                              ...student,
+                              shariaGroup: student.shariaGroup || '',
+                              teacherIds: getStudentTeacherIds(student)
+                            });
+                            setIsModalOpen(true);
+                          }}
+                          className="flex-1 flex items-center justify-center gap-1 py-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors text-xs"
+                        >
+                          <Edit2 size={14} />
+                          تعديل
+                        </button>
+                        <button 
+                          onClick={() => handleOpenAbandonModal(student)}
+                          className="flex-1 flex items-center justify-center gap-1 py-2 text-rose-600 hover:bg-rose-50 rounded-lg transition-colors text-xs font-bold"
+                          title={role === 'admin' ? 'حذف أو تسجيل انقطاع' : 'تسجيل انقطاع الطالب وإحالته للإدارة'}
+                        >
+                          <UserMinus size={14} />
+                          {role === 'admin' ? 'حذف / انقطاع' : 'تسجيل انقطاع'}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
               );
@@ -3003,14 +3203,14 @@ function App() {
 
         {isModalOpen && (
           <div className="fixed inset-0 bg-black/50 z-[60] flex items-center justify-center p-4">
-            <div className="bg-white rounded-2xl w-full max-w-md overflow-hidden">
-              <div className="p-6 border-b flex justify-between items-center">
+            <div className="bg-white rounded-2xl w-full max-w-md max-h-[92vh] flex flex-col overflow-hidden">
+              <div className="p-6 border-b flex justify-between items-center flex-shrink-0">
                 <h3 className="text-xl font-bold">{editingStudent ? 'تعديل بيانات طالب' : 'إضافة طالب جديد'}</h3>
                 <button onClick={() => setIsModalOpen(false)} className="text-gray-400 hover:text-gray-600">
                   <XCircle size={24} />
                 </button>
               </div>
-              <form onSubmit={handleAddStudent} className="p-6 space-y-4">
+              <form onSubmit={handleAddStudent} className="p-6 space-y-4 overflow-y-auto">
                 <div className="space-y-1">
                   <label className="text-sm font-medium">اسم الطالب</label>
                   <input 
@@ -3034,7 +3234,11 @@ function App() {
                     <label className="text-sm font-medium">المستوى</label>
                     <select
                       value={newStudent.level}
-                      onChange={e => setNewStudent({...newStudent, level: e.target.value})}
+                      onChange={e => setNewStudent({
+                        ...newStudent,
+                        level: e.target.value,
+                        shariaGroup: e.target.value === 'العلوم الشرعية' ? (newStudent.shariaGroup || SHARIA_GROUPS[0]) : ''
+                      })}
                       className="w-full px-4 py-2 border rounded-lg bg-white focus:ring-2 focus:ring-primary outline-none"
                     >
                       {STUDENT_LEVELS.map(level => (
@@ -3043,6 +3247,37 @@ function App() {
                     </select>
                   </div>
                 </div>
+                {newStudent.level === 'العلوم الشرعية' && (
+                  <div className="space-y-2 p-3 bg-purple-50/70 border border-purple-200 rounded-xl">
+                    <label className="text-xs font-bold text-purple-900 block">الفوج / المجموعة (قسم العلوم الشرعية)</label>
+                    <select
+                      value={SHARIA_GROUPS.includes(newStudent.shariaGroup) ? newStudent.shariaGroup : (newStudent.shariaGroup ? '__CUSTOM__' : '')}
+                      onChange={e => {
+                        if (e.target.value === '__CUSTOM__') {
+                          setNewStudent({ ...newStudent, shariaGroup: '' });
+                        } else {
+                          setNewStudent({ ...newStudent, shariaGroup: e.target.value });
+                        }
+                      }}
+                      className="w-full px-3 py-2 border border-purple-200 rounded-lg bg-white text-sm outline-none focus:ring-2 focus:ring-purple-500"
+                    >
+                      <option value="">-- اختر المجموعة --</option>
+                      {SHARIA_GROUPS.map(g => (
+                        <option key={g} value={g}>{g}</option>
+                      ))}
+                      <option value="__CUSTOM__">اسم مجموعة مخصص...</option>
+                    </select>
+                    {(!newStudent.shariaGroup || !SHARIA_GROUPS.includes(newStudent.shariaGroup)) && (
+                      <input
+                        type="text"
+                        value={newStudent.shariaGroup || ''}
+                        onChange={e => setNewStudent({ ...newStudent, shariaGroup: e.target.value })}
+                        placeholder="أو اكتب اسم الفوج (مثال: فوج النساء أ)..."
+                        className="w-full px-3 py-2 border border-purple-200 rounded-lg bg-white text-xs outline-none focus:ring-2 focus:ring-purple-500"
+                      />
+                    )}
+                  </div>
+                )}
                 <div className="space-y-1">
                   <label className="text-sm font-medium">كود الوالدين</label>
                   <input 
@@ -3115,30 +3350,70 @@ function App() {
                     ))}
                   </select>
                 </div>
-                {role === 'admin' && (
-                  <div className="space-y-1">
-                    <label className="text-sm font-medium text-blue-600">تعيين لمعلم (خاص بالمسؤول)</label>
-                    <select 
-                      required
-                      value={newStudent.teacherId || ''}
-                      onChange={e => setNewStudent({...newStudent, teacherId: e.target.value})}
-                      className="w-full px-4 py-2 border-2 border-blue-100 rounded-lg focus:ring-2 focus:ring-primary outline-none bg-blue-50"
-                    >
-                      <option value="">-- اختر المعلم المسجل --</option>
-                      <option value={user.uid}>أنا (المسؤول)</option>
-                      <optgroup label={`معلمو ${newStudent.branch || SCHOOL_BRANCHES[0]}`}>
-                        {rawTeachers.filter(t => t.branch === (newStudent.branch || SCHOOL_BRANCHES[0])).map(t => (
-                          <option key={t.id} value={t.id}>{t.name} ({t.email || ''})</option>
-                        ))}
-                      </optgroup>
-                      {rawTeachers.some(t => t.branch !== (newStudent.branch || SCHOOL_BRANCHES[0])) && (
-                        <optgroup label="معلمون من فروع أخرى">
-                          {rawTeachers.filter(t => t.branch !== (newStudent.branch || SCHOOL_BRANCHES[0])).map(t => (
-                            <option key={t.id} value={t.id}>{t.name} — {t.branch || 'بدون فرع'}</option>
-                          ))}
-                        </optgroup>
+                {(role === 'admin' || role === 'supervisor' || role === 'teacher') && (
+                  <div className="space-y-2 p-3 rounded-xl border-2 border-blue-100 bg-blue-50/60">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-bold text-blue-800">
+                        الأساتذة المشرفون على الطالب (يمكن اختيار أستاذ واحد أو أكثر)
+                      </label>
+                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-800">
+                        {(newStudent.teacherIds || (newStudent.teacherId ? [newStudent.teacherId] : [])).length} محدد
+                      </span>
+                    </div>
+
+                    <div className="max-h-40 overflow-y-auto space-y-1.5 pr-1">
+                      {role === 'admin' && (
+                        <label className="flex items-center gap-2 p-2 rounded-lg bg-white border border-blue-100 text-xs font-bold cursor-pointer hover:bg-blue-50">
+                          <input
+                            type="checkbox"
+                            checked={(newStudent.teacherIds || (newStudent.teacherId ? [newStudent.teacherId] : [])).includes(user.uid)}
+                            onChange={(e) => {
+                              const current = Array.from(new Set(newStudent.teacherIds || (newStudent.teacherId ? [newStudent.teacherId] : [])));
+                              const updated = e.target.checked
+                                ? [...current, user.uid]
+                                : current.filter(id => id !== user.uid);
+                              setNewStudent({ ...newStudent, teacherIds: updated, teacherId: updated[0] || '' });
+                            }}
+                            className="w-4 h-4 accent-blue-600 rounded"
+                          />
+                          <span>أنا (الإدارة العامة)</span>
+                        </label>
                       )}
-                    </select>
+
+                      {rawTeachers
+                        .filter(t => t.role !== 'accountant')
+                        .sort((a, b) => {
+                          const aInBranch = getTeacherBranches(a).includes(newStudent.branch || SCHOOL_BRANCHES[0]) ? 0 : 1;
+                          const bInBranch = getTeacherBranches(b).includes(newStudent.branch || SCHOOL_BRANCHES[0]) ? 0 : 1;
+                          return aInBranch - bInBranch;
+                        })
+                        .map(t => {
+                          const currentIds = Array.from(new Set(newStudent.teacherIds || (newStudent.teacherId ? [newStudent.teacherId] : [])));
+                          const isChecked = currentIds.includes(t.id);
+                          const teacherBranchesText = getTeacherBranches(t).join('، ');
+                          return (
+                            <label key={t.id} className={`flex items-center justify-between gap-2 p-2 rounded-lg border text-xs cursor-pointer transition-colors ${isChecked ? 'bg-blue-100/70 border-blue-400 font-bold text-blue-950' : 'bg-white border-blue-100 hover:bg-blue-50'}`}>
+                              <span className="flex items-center gap-2">
+                                <input
+                                  type="checkbox"
+                                  checked={isChecked}
+                                  onChange={(e) => {
+                                    const updated = e.target.checked
+                                      ? [...currentIds, t.id]
+                                      : currentIds.filter(id => id !== t.id);
+                                    setNewStudent({ ...newStudent, teacherIds: updated, teacherId: updated[0] || '' });
+                                  }}
+                                  className="w-4 h-4 accent-blue-600 rounded"
+                                />
+                                <span>{t.name}</span>
+                              </span>
+                              <span className="text-[10px] text-slate-500 truncate max-w-[140px]">
+                                {teacherBranchesText || 'غير محدد'}
+                              </span>
+                            </label>
+                          );
+                        })}
+                    </div>
                   </div>
                 )}
                 <button type="submit" className="btn-primary w-full py-3 mt-4">
@@ -3273,7 +3548,8 @@ function App() {
     const dailyFilteredStudents = students.filter(student => {
       if (attendanceBranchFilter !== 'All' && student.branch !== attendanceBranchFilter) return false;
       if (attendanceLevelFilter !== 'All' && student.level !== attendanceLevelFilter) return false;
-      if (attendanceTeacherFilter !== 'All' && student.teacherId !== attendanceTeacherFilter) return false;
+      if (attendanceGroupFilter !== 'All' && (student.shariaGroup || '') !== attendanceGroupFilter) return false;
+      if (attendanceTeacherFilter !== 'All' && !getStudentTeacherIds(student).includes(attendanceTeacherFilter)) return false;
       if (attendanceSearch.trim()) {
         const q = attendanceSearch.toLowerCase().trim();
         const nameMatch = (student.name || '').toLowerCase().includes(q);
@@ -3305,7 +3581,7 @@ function App() {
 
       // Filter by Teacher (direct on student or attendance record)
       if (attendanceTeacherFilter !== 'All') {
-        const matchTeacher = student.teacherId === attendanceTeacherFilter || rec.teacherId === attendanceTeacherFilter;
+        const matchTeacher = getStudentTeacherIds(student).includes(attendanceTeacherFilter) || rec.teacherId === attendanceTeacherFilter;
         if (!matchTeacher) return false;
       }
 
@@ -3316,6 +3592,11 @@ function App() {
 
       // Filter by Level
       if (attendanceLevelFilter !== 'All' && student.level !== attendanceLevelFilter) {
+        return false;
+      }
+
+      // Filter by Sharia Group
+      if (attendanceGroupFilter !== 'All' && (student.shariaGroup || '') !== attendanceGroupFilter) {
         return false;
       }
 
@@ -3402,13 +3683,14 @@ function App() {
             </span>
 
             {/* Clear filters button */}
-            {(attendanceTeacherFilter !== 'All' || attendanceBranchFilter !== 'All' || attendanceLevelFilter !== 'All' || attendanceSearch || attendanceHistoryStatusFilter !== 'All' || attendanceHistoryFromDate || attendanceHistoryToDate) && (
+            {(attendanceTeacherFilter !== 'All' || attendanceBranchFilter !== 'All' || attendanceLevelFilter !== 'All' || attendanceGroupFilter !== 'All' || attendanceSearch || attendanceHistoryStatusFilter !== 'All' || attendanceHistoryFromDate || attendanceHistoryToDate) && (
               <button
                 type="button"
                 onClick={() => {
                   setAttendanceTeacherFilter('All');
                   setAttendanceBranchFilter('All');
                   setAttendanceLevelFilter('All');
+                  setAttendanceGroupFilter('All');
                   setAttendanceSearch('');
                   setAttendanceHistoryStatusFilter('All');
                   setAttendanceHistoryFromDate('');
@@ -3432,9 +3714,9 @@ function App() {
               >
                 <option value="All">جميع الأساتذة ({rawTeachers.length})</option>
                 {rawTeachers
-                  .filter(t => attendanceBranchFilter === 'All' || t.branch === attendanceBranchFilter)
+                  .filter(t => attendanceBranchFilter === 'All' || getTeacherBranches(t).includes(attendanceBranchFilter))
                   .map(t => {
-                    const studentCount = rawStudents.filter(s => s.teacherId === t.id).length;
+                    const studentCount = rawStudents.filter(s => !s.abandoned && getStudentTeacherIds(s).includes(t.id)).length;
                     return (
                       <option key={t.id} value={t.id}>
                         {t.name} ({studentCount} طالب)
@@ -3467,7 +3749,12 @@ function App() {
               <label className="block text-[11px] font-bold text-gray-500 mb-1">المستوى الدراسي / القسم:</label>
               <select
                 value={attendanceLevelFilter}
-                onChange={(e) => setAttendanceLevelFilter(e.target.value)}
+                onChange={(e) => {
+                  setAttendanceLevelFilter(e.target.value);
+                  if (e.target.value !== 'العلوم الشرعية' && e.target.value !== 'All') {
+                    setAttendanceGroupFilter('All');
+                  }
+                }}
                 className="w-full px-3 py-2 bg-gray-50 border rounded-xl text-sm font-medium text-gray-700 outline-none focus:ring-2 focus:ring-emerald-500"
               >
                 <option value="All">جميع المستويات والأقسام</option>
@@ -3492,6 +3779,22 @@ function App() {
               </div>
             </div>
           </div>
+
+          {(attendanceLevelFilter === 'العلوم الشرعية' || students.some(s => s.shariaGroup)) && (
+            <div className="pt-2 flex flex-wrap items-center gap-2">
+              <span className="text-[11px] font-bold text-purple-800">فوج العلوم الشرعية:</span>
+              <select
+                value={attendanceGroupFilter}
+                onChange={(e) => setAttendanceGroupFilter(e.target.value)}
+                className="px-3 py-1.5 bg-purple-50 border border-purple-200 rounded-xl text-xs font-bold text-purple-900 outline-none focus:ring-2 focus:ring-purple-500"
+              >
+                <option value="All">جميع الأفواج</option>
+                {Array.from(new Set([...SHARIA_GROUPS, ...students.map(s => s.shariaGroup).filter(Boolean)])).map(grp => (
+                  <option key={grp} value={grp}>{grp}</option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>
 
         {/* VIEW 1: DAILY ATTENDANCE (تسجيل الحضور اليومي) */}
@@ -4173,7 +4476,12 @@ function App() {
                      type="button"
                      onClick={() => setNewReview({...newReview, memoType: 'hizb'})}
                      className={`flex-1 py-1 text-sm rounded-md transition-all ${newReview.memoType === 'hizb' ? 'bg-white shadow text-primary font-bold' : 'text-gray-500 hover:bg-gray-200'}`}
-                   >حزب</button>
+                   >حزب واحد</button>
+                   <button 
+                     type="button"
+                     onClick={() => setNewReview({...newReview, memoType: 'hizb_range'})}
+                     className={`flex-1 py-1 text-sm rounded-md transition-all ${newReview.memoType === 'hizb_range' ? 'bg-white shadow text-primary font-bold' : 'text-gray-500 hover:bg-gray-200'}`}
+                   >عدة أحزاب</button>
                 </div>
                 <form onSubmit={handleAssignReview} className="space-y-4">
                    <div className="space-y-1">
@@ -4252,7 +4560,7 @@ function App() {
                           </div>
                        </div>
                      </>
-                   ) : (
+                   ) : newReview.memoType === 'hizb' ? (
                      <div className="space-y-4">
                        <div className="space-y-1">
                           <label className="text-sm font-medium">رقم الحزب</label>
@@ -4315,6 +4623,75 @@ function App() {
                            </div>
                          </div>
                        )}
+                     </div>
+                   ) : (
+                     <div className="space-y-4">
+                       <div className="grid grid-cols-2 gap-3">
+                         <div className="space-y-1">
+                           <label className="text-xs font-bold text-gray-600">من الحزب (نطاق)</label>
+                           <select
+                             value={newReview.fromHizbRange}
+                             onChange={e => setNewReview({ ...newReview, fromHizbRange: e.target.value })}
+                             className="w-full px-3 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-primary text-sm"
+                           >
+                             <option value="">-- البداية --</option>
+                             {Array.from({ length: 60 }, (_, i) => i + 1).map(h => (
+                               <option key={h} value={h}>الحزب {h}</option>
+                             ))}
+                           </select>
+                         </div>
+                         <div className="space-y-1">
+                           <label className="text-xs font-bold text-gray-600">إلى الحزب</label>
+                           <select
+                             value={newReview.toHizbRange}
+                             onChange={e => setNewReview({ ...newReview, toHizbRange: e.target.value })}
+                             className="w-full px-3 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-primary text-sm"
+                           >
+                             <option value="">-- النهاية --</option>
+                             {Array.from({ length: 60 }, (_, i) => i + 1).map(h => (
+                               <option key={h} value={h}>الحزب {h}</option>
+                             ))}
+                           </select>
+                         </div>
+                       </div>
+
+                       <div className="space-y-2">
+                         <div className="flex items-center justify-between text-xs">
+                           <span className="font-bold text-gray-600">أو اختر أحزاباً محددة ({(newReview.selectedHizbs || []).length}):</span>
+                           {(newReview.selectedHizbs || []).length > 0 && (
+                             <button
+                               type="button"
+                               onClick={() => setNewReview({ ...newReview, selectedHizbs: [] })}
+                               className="text-rose-600 hover:underline font-bold"
+                             >
+                               مسح الاختيار
+                             </button>
+                           )}
+                         </div>
+                         <div className="max-h-36 overflow-y-auto grid grid-cols-6 gap-1.5 p-2 bg-gray-50 rounded-xl border">
+                           {Array.from({ length: 60 }, (_, i) => i + 1).map(h => {
+                             const isSelected = (newReview.selectedHizbs || []).includes(h);
+                             return (
+                               <button
+                                 type="button"
+                                 key={h}
+                                 onClick={() => {
+                                   const current = newReview.selectedHizbs || [];
+                                   const updated = isSelected ? current.filter(x => x !== h) : [...current, h];
+                                   setNewReview({ ...newReview, selectedHizbs: updated });
+                                 }}
+                                 className={`py-1.5 rounded-lg text-xs font-bold transition-all ${
+                                   isSelected
+                                     ? 'bg-blue-600 text-white shadow-sm'
+                                     : 'bg-white border border-gray-200 text-gray-700 hover:bg-blue-50'
+                                 }`}
+                               >
+                                 {h}
+                               </button>
+                             );
+                           })}
+                         </div>
+                       </div>
                      </div>
                    )}
                    <button type="submit" className="btn-primary w-full py-3 shadow-lg shadow-primary/20 bg-blue-600 hover:bg-blue-700">تعيين مراجعة</button>
@@ -4706,6 +5083,112 @@ function App() {
     </div>
   );
 
+  const renderAbandonedAdmin = () => {
+    const abandonedList = rawStudents.filter(s => !!s.abandoned && (adminBranchFilter === 'All' || s.branch === adminBranchFilter));
+    return (
+      <div className="space-y-6 animate-in fade-in duration-300">
+        {/* Header Card */}
+        <div className="card bg-gradient-to-r from-rose-950 via-slate-900 to-rose-950 text-white p-6 md:p-8 rounded-3xl border border-rose-500/30 shadow-xl">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-4">
+              <div className="p-3.5 bg-rose-500/20 text-rose-300 rounded-2xl border border-rose-500/30">
+                <UserX size={30} />
+              </div>
+              <div>
+                <div className="flex items-center gap-2.5">
+                  <h3 className="text-xl md:text-2xl font-black">المرشحون المنقطعون وطلبات الحذف النهائي</h3>
+                  <span className="px-3 py-0.5 rounded-full text-xs font-black bg-rose-600 text-white">
+                    {abandonedList.length} طلب
+                  </span>
+                </div>
+                <p className="text-xs md:text-sm text-rose-100/75 mt-1">
+                  مراجعة ملفات الطلاب المنقطعين عن الدراسة، مع الصلاحية الحصرية للإدارة لتأكيد الحذف النهائي أو استعادة الطالب للحلقات.
+                </p>
+              </div>
+            </div>
+
+            <select
+              value={adminBranchFilter}
+              onChange={(e) => setAdminBranchFilter(e.target.value)}
+              className="px-4 py-2.5 rounded-xl bg-white/10 text-white border border-white/20 text-sm font-bold outline-none"
+            >
+              <option value="All" className="text-slate-900">جميع المدارس / الفروع</option>
+              {SCHOOL_BRANCHES.map(branch => (
+                <option key={branch} value={branch} className="text-slate-900">{branch}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {/* Abandoned Candidates Grid */}
+        <div className="card bg-white p-6 rounded-3xl border border-slate-100 shadow-sm">
+          {abandonedList.length > 0 ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+              {abandonedList.map(student => {
+                const assignedNames = getStudentTeacherIds(student)
+                  .map(tid => rawTeachers.find(teacher => teacher.id === tid)?.name)
+                  .filter(Boolean);
+                return (
+                  <div key={student.id} className="p-4 rounded-2xl border-2 border-rose-100 bg-rose-50/20 hover:border-rose-300 transition-all space-y-3">
+                    <div className="flex justify-between items-start">
+                      <div>
+                        <h4 className="font-bold text-base text-slate-900">{student.name}</h4>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          {student.branch} • {student.level}{student.shariaGroup ? ` (${student.shariaGroup})` : ''}
+                        </p>
+                      </div>
+                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200">
+                        طلب حذف
+                      </span>
+                    </div>
+
+                    <div className="p-3 rounded-xl bg-white border border-rose-100 text-xs space-y-1 text-slate-600">
+                      <p><span className="font-bold text-slate-700">المعلم المشرف:</span> {assignedNames.length > 0 ? assignedNames.join('، ') : 'غير محدد'}</p>
+                      <p><span className="font-bold text-slate-700">سبب الانقطاع:</span> <span className="text-rose-700 font-semibold">{student.abandonedReason || 'غياب متواصل وانقطاع تام'}</span></p>
+                      <p><span className="font-bold text-slate-700">تاريخ التسجيل:</span> {student.abandonedAt ? format(new Date(student.abandonedAt), 'yyyy-MM-dd HH:mm') : 'غير محدد'}</p>
+                      {student.abandonedBy && (
+                        <p><span className="font-bold text-slate-700">المبلّغ:</span> {student.abandonedBy}</p>
+                      )}
+                      {student.parentName && (
+                        <p><span className="font-bold text-slate-700">ولي الأمر:</span> {student.parentName}</p>
+                      )}
+                      {(student.fatherPhone || student.motherPhone || student.phone) && (
+                        <p><span className="font-bold text-slate-700">الهاتف:</span> {student.fatherPhone || student.motherPhone || student.phone}</p>
+                      )}
+                    </div>
+
+                    <div className="flex gap-2 pt-1">
+                      <button
+                        onClick={() => handlePermanentDelete(student.id, student.name)}
+                        className="flex-1 flex items-center justify-center gap-1.5 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold shadow-sm transition-colors"
+                      >
+                        <Trash2 size={14} />
+                        تأكيد الحذف النهائي
+                      </button>
+                      <button
+                        onClick={() => handleRestoreStudent(student.id, student.name)}
+                        className="flex-1 flex items-center justify-center gap-1.5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-sm transition-colors"
+                      >
+                        <RotateCcw size={14} />
+                        استعادة الطالب
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="py-16 text-center text-slate-400 border-2 border-dashed border-slate-200 rounded-2xl bg-slate-50/50">
+              <CheckCircle size={40} className="mx-auto text-emerald-500 mb-3 opacity-80" />
+              <p className="font-bold text-slate-700 text-base">صندوق المنقطعين فارغ</p>
+              <p className="text-xs text-slate-400 mt-1">لا توجد أي طلبات حذف أو حالات انقطاع معلقة لدى الإدارة.</p>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   const renderAdmin = () => (
     <div className="space-y-8">
        {/* Filters */}
@@ -4759,8 +5242,12 @@ function App() {
                 <p className="text-xs opacity-60">إجمالي المعلمين</p>
                 <p className="text-xl font-bold">{teachers.length}</p>
              </div>
-             <div className="bg-rose-500/20 border border-rose-500/30 p-4 rounded-xl">
-                <p className="text-xs text-rose-300">المرشحون المنقطعون عن الدراسة</p>
+             <div
+                onClick={() => setActiveTab('abandoned')}
+                className="bg-rose-500/20 border border-rose-500/30 p-4 rounded-xl cursor-pointer hover:bg-rose-500/30 transition-colors"
+                title="فتح تبويب المنقطعين وطلبات الحذف"
+             >
+                <p className="text-xs text-rose-300">المرشحون المنقطعون (اضغط للمراجعة)</p>
                 <p className="text-xl font-bold text-rose-400">{rawStudents.filter(s => s.abandoned).length} طالب</p>
              </div>
           </div>
@@ -4780,83 +5267,6 @@ function App() {
                 تحميل نسخة احتياطية (JSON)
              </button>
           </div>
-       </div>
-
-       {/* Case: Abandoned Candidates Pending Final Deletion Confirmation */}
-       <div className="card bg-white p-6 rounded-3xl border-2 border-rose-100 shadow-sm space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-rose-100 pb-4">
-             <div className="flex items-center gap-3">
-                <div className="p-3 bg-rose-50 text-rose-600 rounded-2xl">
-                   <UserX size={24} />
-                </div>
-                <div>
-                   <div className="flex items-center gap-2">
-                      <h3 className="text-lg font-bold text-slate-900">صندوق المرشحين المنقطعين عن الدراسة (طلبات الحذف النهائي)</h3>
-                      <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-rose-600 text-white">
-                         {rawStudents.filter(s => s.abandoned).length} طلب
-                      </span>
-                   </div>
-                   <p className="text-xs text-slate-500 mt-0.5">
-                      مراجعة ملفات الطلاب المنقطعين عن الحلقات، مع الصلاحية الإدارية لتأكيد الحذف النهائي أو إلغاء الانقطاع وإعادتهم للحلقات.
-                   </p>
-                </div>
-             </div>
-          </div>
-
-          {rawStudents.filter(s => s.abandoned).length > 0 ? (
-             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 pt-2">
-                {rawStudents.filter(s => s.abandoned).map(student => {
-                   const t = rawTeachers.find(teacher => teacher.id === student.teacherId);
-                   return (
-                      <div key={student.id} className="p-4 rounded-2xl border-2 border-rose-100 bg-rose-50/20 hover:border-rose-300 transition-all space-y-3">
-                         <div className="flex justify-between items-start">
-                            <div>
-                               <h4 className="font-bold text-base text-slate-900">{student.name}</h4>
-                               <p className="text-xs text-slate-500 mt-0.5">
-                                  {student.branch} • {student.level}
-                               </p>
-                            </div>
-                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200">
-                               طلب حذف
-                            </span>
-                         </div>
-
-                         <div className="p-3 rounded-xl bg-white border border-rose-100 text-xs space-y-1 text-slate-600">
-                            <p><span className="font-bold text-slate-700">المعلم المشرف:</span> {t?.name || 'غير محدد'}</p>
-                            <p><span className="font-bold text-slate-700">سبب الانقطاع:</span> <span className="text-rose-700 font-semibold">{student.abandonedReason || 'غياب متواصل وانقطاع تام'}</span></p>
-                            <p><span className="font-bold text-slate-700">تاريخ التسجيل:</span> {student.abandonedAt ? format(new Date(student.abandonedAt), 'yyyy-MM-dd HH:mm') : 'غير محدد'}</p>
-                            {student.abandonedBy && (
-                               <p><span className="font-bold text-slate-700">المبلّغ:</span> {student.abandonedBy}</p>
-                            )}
-                         </div>
-
-                         <div className="flex gap-2 pt-1">
-                            <button
-                               onClick={() => handlePermanentDelete(student.id, student.name)}
-                               className="flex-1 flex items-center justify-center gap-1.5 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold shadow-sm transition-colors"
-                            >
-                               <Trash2 size={14} />
-                               تأكيد الحذف النهائي
-                            </button>
-                            <button
-                               onClick={() => handleRestoreStudent(student.id, student.name)}
-                               className="flex-1 flex items-center justify-center gap-1.5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-sm transition-colors"
-                            >
-                               <RotateCcw size={14} />
-                               استعادة الطالب
-                            </button>
-                         </div>
-                      </div>
-                   );
-                })}
-             </div>
-          ) : (
-             <div className="py-12 text-center text-slate-400 border border-dashed border-slate-200 rounded-2xl bg-slate-50/50">
-                <CheckCircle size={36} className="mx-auto text-emerald-500 mb-2 opacity-80" />
-                <p className="font-bold text-slate-700 text-sm">صندوق المنقطعين فارغ</p>
-                <p className="text-xs text-slate-400 mt-1">لا توجد أي طلبات حذف أو حالات انقطاع معلقة لدى الإدارة.</p>
-             </div>
-          )}
        </div>
 
        <div className="grid grid-cols-1 xl:grid-cols-3 gap-8">
@@ -4890,24 +5300,49 @@ function App() {
                       >
                         <option value="teacher">أستاذ</option>
                         <option value="supervisor">مشرف</option>
-                        <option value="admin">مدير</option>
+                        <option value="accountant">محاسب فرع (المالية والاشتراكات)</option>
+                        <option value="admin">مدير عام (Super Admin)</option>
                       </select>
                    </div>
-                   <div className="space-y-1">
-                      <label className="text-sm font-medium">المدرسة (الفرع)</label>
-                      <select
-                        value={newTeacher.branch}
-                        onChange={e => setNewTeacher({...newTeacher, branch: e.target.value})}
-                        className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-primary outline-none bg-white"
-                      >
-                        {SCHOOL_BRANCHES.map(branch => (
-                          <option key={branch} value={branch}>{branch}</option>
-                        ))}
-                      </select>
-                   </div>
+                   {newTeacher.role !== 'admin' && (
+                     <div className="space-y-2">
+                        <label className="text-sm font-medium">
+                          {newTeacher.role === 'accountant' ? 'الفروع التي يدير محاسبتها' : 'المدارس / الفروع التي يدرّس بها'}
+                        </label>
+                        <div className="space-y-1.5">
+                           {SCHOOL_BRANCHES.map(branch => {
+                             const currentBranches = Array.isArray(newTeacher.branches) && newTeacher.branches.length > 0
+                               ? newTeacher.branches
+                               : (newTeacher.branch ? [newTeacher.branch] : []);
+                             const checked = currentBranches.includes(branch);
+                             return (
+                               <label key={branch} className={`flex items-center gap-2 text-sm p-2 rounded-lg border cursor-pointer transition-colors ${checked ? 'bg-emerald-50 border-emerald-400 font-bold text-emerald-950' : 'bg-gray-50 hover:bg-green-50'}`}>
+                                 <input
+                                   type="checkbox"
+                                   checked={checked}
+                                   onChange={(e) => {
+                                     const updated = e.target.checked
+                                       ? Array.from(new Set([...currentBranches, branch]))
+                                       : currentBranches.filter(b => b !== branch);
+                                     const safeBranches = updated.length > 0 ? updated : [branch];
+                                     setNewTeacher({
+                                       ...newTeacher,
+                                       branches: safeBranches,
+                                       branch: safeBranches[0]
+                                     });
+                                   }}
+                                   className="w-4 h-4 text-primary rounded border-gray-300"
+                                 />
+                                 <span>{branch}</span>
+                               </label>
+                             );
+                           })}
+                        </div>
+                     </div>
+                   )}
                    {newTeacher.role === 'supervisor' ? (
                      <div className="space-y-2">
-                        <label className="text-sm font-medium">الأقسام المشرف عليها</label>
+                        <label className="text-sm font-medium">الأقسام المشرف عليها (والتي يدرّسها)</label>
                         <div className="grid grid-cols-2 gap-2">
                            {STUDENT_LEVELS.map(level => (
                              <label key={level} className="flex items-center gap-2 text-sm bg-gray-50 p-2 rounded-lg border cursor-pointer hover:bg-green-50 transition-colors">
@@ -4917,9 +5352,12 @@ function App() {
                                  onChange={(e) => {
                                    const checked = e.target.checked;
                                    const current = Array.isArray(newTeacher.supervisedLevel) ? newTeacher.supervisedLevel : (newTeacher.supervisedLevel ? [newTeacher.supervisedLevel] : []);
+                                   const updated = checked ? [...current, level] : current.filter(l => l !== level);
                                    setNewTeacher({
                                      ...newTeacher,
-                                     supervisedLevel: checked ? [...current, level] : current.filter(l => l !== level)
+                                     supervisedLevel: updated,
+                                     levels: updated,
+                                     level: updated[0] || STUDENT_LEVELS[0]
                                    });
                                  }}
                                  className="w-4 h-4 text-primary rounded border-gray-300"
@@ -4929,20 +5367,40 @@ function App() {
                            ))}
                         </div>
                      </div>
-                   ) : (
-                     <div className="space-y-1">
-                        <label className="text-sm font-medium">القسم الذي يدرّسه</label>
-                        <select
-                          value={newTeacher.level}
-                          onChange={e => setNewTeacher({...newTeacher, level: e.target.value})}
-                          className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-primary outline-none bg-white"
-                        >
-                          {STUDENT_LEVELS.map(level => (
-                            <option key={level} value={level}>{level}</option>
-                          ))}
-                        </select>
+                   ) : newTeacher.role === 'teacher' ? (
+                     <div className="space-y-2">
+                        <label className="text-sm font-medium">الأقسام / المستويات التي يدرّسها</label>
+                        <div className="grid grid-cols-2 gap-2">
+                           {STUDENT_LEVELS.map(level => {
+                             const currentLevels = Array.isArray(newTeacher.levels) && newTeacher.levels.length > 0
+                               ? newTeacher.levels
+                               : (newTeacher.level ? [newTeacher.level] : []);
+                             const isChecked = currentLevels.includes(level);
+                             return (
+                               <label key={level} className={`flex items-center gap-2 text-xs p-2 rounded-lg border cursor-pointer transition-colors ${isChecked ? 'bg-emerald-50 border-emerald-400 font-bold text-emerald-950' : 'bg-gray-50 hover:bg-green-50'}`}>
+                                 <input 
+                                   type="checkbox" 
+                                   checked={isChecked}
+                                   onChange={(e) => {
+                                     const updated = e.target.checked
+                                       ? Array.from(new Set([...currentLevels, level]))
+                                       : currentLevels.filter(l => l !== level);
+                                     const safeLevels = updated.length > 0 ? updated : [level];
+                                     setNewTeacher({
+                                       ...newTeacher,
+                                       levels: safeLevels,
+                                       level: safeLevels[0]
+                                     });
+                                   }}
+                                   className="w-4 h-4 text-primary rounded border-gray-300"
+                                 />
+                                 <span>{level}</span>
+                               </label>
+                             );
+                           })}
+                        </div>
                      </div>
-                   )}
+                   ) : null}
                    {!editingTeacher && (
                      <>
                        <div className="space-y-1">
@@ -4977,7 +5435,17 @@ function App() {
                         type="button" 
                         onClick={() => {
                           setEditingTeacher(null);
-                          setNewTeacher({ name: '', email: '', password: '', branch: SCHOOL_BRANCHES[0] });
+                          setNewTeacher({
+                            name: '',
+                            email: '',
+                            password: '',
+                            branch: SCHOOL_BRANCHES[0],
+                            branches: [SCHOOL_BRANCHES[0]],
+                            level: STUDENT_LEVELS[0],
+                            levels: [STUDENT_LEVELS[0]],
+                            role: 'teacher',
+                            supervisedLevel: [STUDENT_LEVELS[0]]
+                          });
                         }} 
                         className="w-full py-2 mt-2 text-sm font-bold text-gray-500 hover:text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-lg transition-colors"
                       >
@@ -5017,25 +5485,33 @@ function App() {
                            <tr key={t.id} className="hover:bg-gray-50 transition-colors">
                               <td className="py-4 pr-2">
                                  <div className="flex items-center gap-3">
-                                    <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs text-white font-bold ${t.role === 'admin' ? 'bg-purple-500' : t.role === 'supervisor' ? 'bg-orange-500' : 'bg-primary'}`}>
+                                    <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs text-white font-bold ${t.role === 'admin' ? 'bg-purple-600' : t.role === 'accountant' ? 'bg-teal-600' : t.role === 'supervisor' ? 'bg-orange-500' : 'bg-primary'}`}>
                                        {t.name?.charAt(0) || 'M'}
                                     </div>
                                     <div>
                                       <span className="font-medium text-sm block">{t.name}</span>
-                                      <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full inline-block mt-0.5">
-                                        {rawStudents.filter(s => !s.abandoned && s.teacherId === t.id).length} طالب
-                                      </span>
+                                      {t.role !== 'accountant' && (
+                                        <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full inline-block mt-0.5">
+                                          {rawStudents.filter(s => !s.abandoned && getStudentTeacherIds(s).includes(t.id)).length} طالب
+                                        </span>
+                                      )}
                                     </div>
                                  </div>
                               </td>
                               <td className="py-4 pr-2 text-xs text-gray-500 font-mono">{t.email}</td>
                               <td className="py-4 pr-2 text-xs font-bold text-gray-600">
-                                {t.role === 'admin' ? 'مدير' : t.role === 'supervisor' ? 'مشرف' : 'أستاذ'}
+                                {t.role === 'admin' ? 'مدير عام' : t.role === 'accountant' ? 'محاسب فرع' : t.role === 'supervisor' ? 'مشرف' : 'أستاذ'}
                               </td>
                               <td className="py-4 pr-2">
-                                 <div className="text-xs font-bold text-primary">{t.branch || 'Ecole Edimco'}</div>
+                                 <div className="text-xs font-bold text-primary">
+                                   {t.role === 'admin' ? 'جميع الفروع' : (getTeacherBranches(t).join(' • ') || 'Ecole Edimco')}
+                                 </div>
                                  <div className="text-xs text-gray-500 mt-1">
-                                   {t.role === 'supervisor' ? (Array.isArray(t.supervisedLevel) ? t.supervisedLevel.join(" - ") : t.supervisedLevel) : t.level || 'غير محدد'}
+                                   {t.role === 'accountant'
+                                     ? 'إدارة المالية والاشتراكات'
+                                     : t.role === 'admin'
+                                       ? 'صلاحية شاملة'
+                                       : (getTeacherLevels(t).join(' - ') || 'غير محدد')}
                                  </div>
                               </td>
                               <td className="py-4 pr-2 text-xs text-gray-400">
@@ -5056,14 +5532,18 @@ function App() {
                                    <>
                                      <button 
                                         onClick={() => {
+                                          const tBranches = getTeacherBranches(t);
+                                          const tLevels = getTeacherLevels(t);
                                           setEditingTeacher(t.id);
                                           setNewTeacher({ 
                                            name: t.name, 
                                            email: t.email, 
-                                           branch: t.branch || SCHOOL_BRANCHES[0], 
-                                           level: t.level || STUDENT_LEVELS[0],
+                                           branch: tBranches[0] || SCHOOL_BRANCHES[0],
+                                           branches: tBranches.length > 0 ? tBranches : [SCHOOL_BRANCHES[0]],
+                                           level: tLevels[0] || STUDENT_LEVELS[0],
+                                           levels: tLevels.length > 0 ? tLevels : [STUDENT_LEVELS[0]],
                                            role: t.role || 'teacher',
-                                           supervisedLevel: Array.isArray(t.supervisedLevel) ? t.supervisedLevel : (t.supervisedLevel ? [t.supervisedLevel] : [STUDENT_LEVELS[0]]),
+                                           supervisedLevel: tLevels.length > 0 ? tLevels : [STUDENT_LEVELS[0]],
                                            password: '' 
                                          });
                                           // Scroll to top where the form is
@@ -5367,6 +5847,7 @@ function App() {
         );
       case 'messages': return renderMessages();
       case 'parents': return renderParents();
+      case 'abandoned': return role === 'admin' ? renderAbandonedAdmin() : renderDashboard();
       case 'admin': return (role === 'admin' || role === 'supervisor') ? renderAdmin() : renderDashboard();
       default: return renderDashboard();
     }
@@ -5376,7 +5857,8 @@ function App() {
       <Sidebar 
         activeTab={activeTab} 
         setActiveTab={setActiveTab} 
-        unreadMessagesCount={unreadMessagesCount} 
+        unreadMessagesCount={unreadMessagesCount}
+        pendingAbandonsCount={rawStudents.filter(s => !!s.abandoned).length}
         installPrompt={installPrompt}
         onInstallClick={handleInstallClick}
         darkMode={darkMode}
@@ -5387,7 +5869,7 @@ function App() {
         <header className="mb-8 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
           <div>
             <h2 className={`text-2xl font-bold ${darkMode ? 'text-white' : 'text-gray-800'}`}>
-              {activeTab === 'dashboard' && 'لوحة التحكم'}
+              {activeTab === 'dashboard' && (role === 'accountant' ? 'لوحة المحاسبة المالية' : 'لوحة التحكم')}
               {activeTab === 'students' && 'إدارة الطلاب'}
               {activeTab === 'attendance' && 'سجل الحضور'}
               {activeTab === 'memorization' && 'متابعة الحفظ'}
@@ -5396,10 +5878,11 @@ function App() {
               {activeTab === 'subscriptions' && 'الاشتراكات السنوية'}
               {activeTab === 'messages' && 'الرسائل والملاحظات'}
               {activeTab === 'parents' && 'بوابة الوالدين'}
+              {activeTab === 'abandoned' && 'المرشحون المنقطعون وطلبات الحذف'}
               {activeTab === 'admin' && 'لوحة الإدارة'}
             </h2>
             <p className={`${darkMode ? 'text-slate-400' : 'text-gray-500'} text-sm`}>
-              أهلاً بك {user?.name || (role === 'admin' ? 'أيها المسؤول' : 'يا معلم')}
+              أهلاً بك {user?.name || (role === 'admin' ? 'أيها المدير العام' : role === 'accountant' ? 'محاسب الفرع' : 'يا معلم')}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">

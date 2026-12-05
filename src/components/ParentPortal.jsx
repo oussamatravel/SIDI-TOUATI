@@ -180,9 +180,12 @@ function ParentPortal({ studentCode, onLogout }) {
 
         {/* Subscription Card */}
         {(() => {
-          const latestSub = (parentData.subscriptions && parentData.subscriptions.length > 0)
-            ? parentData.subscriptions[0]
-            : null;
+          const subs = parentData.subscriptions || [];
+          const latestSub =
+            subs.find(s => (s.year || s.academicYear) === '2026-2027') ||
+            subs.find(s => (s.year || s.academicYear) === '2025-2026') ||
+            subs[0] ||
+            null;
           const isPaid = latestSub && latestSub.status === 'paid';
           const isExempt = latestSub && latestSub.status === 'exempt';
           const isPending = latestSub && latestSub.status === 'pending';
@@ -206,12 +209,12 @@ function ParentPortal({ studentCode, onLogout }) {
                     <div className="flex items-center gap-2">
                       <h4 className="font-bold text-gray-800 text-base">الاشتراك السنوي</h4>
                       <span className="text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full font-mono">
-                        {latestSub?.academicYear || '2025-2026'}
+                        {latestSub?.year || latestSub?.academicYear || '2026-2027'}
                       </span>
                     </div>
                     <p className="text-xs text-gray-500 mt-0.5">
                       {isPaid 
-                        ? `تم تسديد الاشتراك بمبلغ ${latestSub.amount || 0} د.ج`
+                        ? `تم تسديد الاشتراك بمبلغ ${(latestSub.paidAmount ?? latestSub.amount) || 0} د.ج`
                         : isExempt 
                         ? 'معفى من رسوم الاشتراك'
                         : isPending

@@ -78,14 +78,21 @@ function ParentCodeCard({ students = [], teachers = [], onClose }) {
     }
 
     const cardsHtml = selectedStudents.map((student) => {
-      const teacher = teachers.find(t => t.id === student.teacherId);
+      const assignedIds = Array.from(new Set([
+        student.teacherId,
+        ...(Array.isArray(student.teacherIds) ? student.teacherIds : [])
+      ].filter(Boolean)));
+      const teacherNames = assignedIds
+        .map(id => teachers.find(t => t.id === id)?.name)
+        .filter(Boolean)
+        .join('، ');
       const qrSvg = getQrMarkupSafe(student.code || '');
       const studentCode = escapeHtml(student.code || '------');
       const studentName = escapeHtml(student.name || '');
       const parentName = escapeHtml(student.parentName || 'ولي الأمر المحترم');
       const branch = escapeHtml(student.branch || 'المدرسة القرآنية');
-      const level = escapeHtml(student.level || '');
-      const teacherName = escapeHtml(teacher?.name || '');
+      const level = escapeHtml(student.shariaGroup ? `${student.level || ''} (${student.shariaGroup})` : (student.level || ''));
+      const teacherName = escapeHtml(teacherNames);
       const safeUrl = escapeHtml(cleanBaseUrl);
 
       return `
@@ -368,7 +375,15 @@ function ParentCodeCard({ students = [], teachers = [], onClose }) {
   };
 
   const previewStudent = selectedStudents[0] || students[0];
-  const previewTeacher = previewStudent ? teachers.find(t => t.id === previewStudent.teacherId) : null;
+  const previewTeacherNames = previewStudent
+    ? Array.from(new Set([
+        previewStudent.teacherId,
+        ...(Array.isArray(previewStudent.teacherIds) ? previewStudent.teacherIds : [])
+      ].filter(Boolean)))
+        .map(id => teachers.find(t => t.id === id)?.name)
+        .filter(Boolean)
+        .join('، ')
+    : '';
 
   return (
     <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-[80] flex items-center justify-center p-3 sm:p-4" onClick={onClose}>
@@ -528,7 +543,7 @@ function ParentCodeCard({ students = [], teachers = [], onClose }) {
                     </div>
                   </div>
                   <span className="px-3 py-1 rounded-full bg-white/15 border border-white/25 text-xs font-bold">
-                    {previewStudent.branch || 'المدرسة'}{previewStudent.level ? ` • ${previewStudent.level}` : ''}
+                    {previewStudent.branch || 'المدرسة'}{previewStudent.level ? ` • ${previewStudent.level}` : ''}{previewStudent.shariaGroup ? ` (${previewStudent.shariaGroup})` : ''}
                   </span>
                 </div>
 
@@ -544,10 +559,10 @@ function ParentCodeCard({ students = [], teachers = [], onClose }) {
                       <span className="text-slate-500">ولي الأمر: </span>
                       <strong className="text-slate-900">{previewStudent.parentName || 'ولي الأمر المحترم'}</strong>
                     </div>
-                    {previewTeacher?.name && (
+                    {previewTeacherNames && (
                       <div>
                         <span className="text-slate-500">الأستاذ: </span>
-                        <strong className="text-slate-900">{previewTeacher.name}</strong>
+                        <strong className="text-slate-900">{previewTeacherNames}</strong>
                       </div>
                     )}
                   </div>

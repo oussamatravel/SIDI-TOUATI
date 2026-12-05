@@ -14,29 +14,51 @@ import {
   CreditCard,
   Download,
   Moon,
-  Sun
+  Sun,
+  UserX
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
-const Sidebar = ({ activeTab, setActiveTab, unreadMessagesCount = 0, installPrompt, onInstallClick, darkMode = false, setDarkMode = () => {} }) => {
+const Sidebar = ({
+  activeTab,
+  setActiveTab,
+  unreadMessagesCount = 0,
+  pendingAbandonsCount = 0,
+  installPrompt,
+  onInstallClick,
+  darkMode = false,
+  setDarkMode = () => {}
+}) => {
   const [isOpen, setIsOpen] = useState(false);
-  const { role } = useAuth();
+  const { role, user } = useAuth();
 
-  const menuItems = [
-    { id: 'dashboard', label: 'لوحة التحكم', icon: LayoutDashboard },
-    { id: 'students', label: 'الطلاب', icon: Users },
-    { id: 'attendance', label: 'الحضور', icon: CalendarCheck },
-    { id: 'memorization', label: 'التسميع', icon: BookOpen },
-    { id: 'review', label: 'المراجعة', icon: RefreshCw },
-    { id: 'exams', label: 'الامتحانات', icon: FileText },
-    { id: 'subscriptions', label: 'الاشتراكات', icon: CreditCard },
-    { id: 'messages', label: 'الرسائل', icon: MessageSquare },
-    { id: 'parents', label: 'بوابة الوالدين', icon: UserCircle },
-  ];
+  const menuItems = role === 'accountant'
+    ? [
+        { id: 'dashboard', label: 'لوحة المحاسبة', icon: LayoutDashboard },
+        { id: 'subscriptions', label: 'الاشتراكات والمداخيل', icon: CreditCard },
+        { id: 'students', label: 'طلاب الفرع', icon: Users },
+        { id: 'messages', label: 'الرسائل', icon: MessageSquare },
+      ]
+    : [
+        { id: 'dashboard', label: 'لوحة التحكم', icon: LayoutDashboard },
+        { id: 'students', label: 'الطلاب', icon: Users },
+        { id: 'attendance', label: 'الحضور', icon: CalendarCheck },
+        { id: 'memorization', label: 'التسميع', icon: BookOpen },
+        { id: 'review', label: 'المراجعة', icon: RefreshCw },
+        { id: 'exams', label: 'الامتحانات', icon: FileText },
+        { id: 'subscriptions', label: 'الاشتراكات', icon: CreditCard },
+        { id: 'messages', label: 'الرسائل', icon: MessageSquare },
+        { id: 'parents', label: 'بوابة الوالدين', icon: UserCircle },
+      ];
+
+  // Dedicated tab for abandoned candidates (Admin / Super Admin only)
+  if (role === 'admin') {
+    menuItems.push({ id: 'abandoned', label: 'المنقطعون (طلبات الحذف)', icon: UserX });
+  }
 
   // Add Admin item only for admin or supervisor role
   if (role === 'admin' || role === 'supervisor') {
-    menuItems.push({ id: 'admin', label: role === 'admin' ? 'الإدارة' : 'الأساتذة', icon: Shield });
+    menuItems.push({ id: 'admin', label: role === 'admin' ? 'الإدارة العامة' : 'الأساتذة', icon: Shield });
   }
 
   return (
@@ -72,7 +94,15 @@ const Sidebar = ({ activeTab, setActiveTab, unreadMessagesCount = 0, installProm
         <div className="h-full flex flex-col">
           <div className="p-6 bg-primary text-white">
             <h1 className="text-2xl font-bold text-center">معلم القرآن</h1>
-            <p className="text-sm text-center opacity-80 mt-1">نظام إدارة الطلاب</p>
+            <p className="text-xs text-center opacity-85 mt-1 font-bold">
+              {role === 'admin'
+                ? 'المدير العام (Super Admin)'
+                : role === 'accountant'
+                  ? `محاسب فرع: ${Array.isArray(user?.branches) && user.branches.length > 0 ? user.branches.join('، ') : (user?.branch || '')}`
+                  : role === 'supervisor'
+                    ? 'مشرف تربوي'
+                    : 'الأستاذ المعلم'}
+            </p>
           </div>
 
           <nav className="flex-1 p-4 space-y-2 overflow-y-auto">
@@ -95,6 +125,11 @@ const Sidebar = ({ activeTab, setActiveTab, unreadMessagesCount = 0, installProm
                 {item.id === 'messages' && unreadMessagesCount > 0 && (
                   <span className="bg-red-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">
                     {unreadMessagesCount}
+                  </span>
+                )}
+                {item.id === 'abandoned' && pendingAbandonsCount > 0 && (
+                  <span className="bg-rose-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-full animate-pulse">
+                    {pendingAbandonsCount}
                   </span>
                 )}
               </button>
