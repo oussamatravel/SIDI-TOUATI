@@ -5,7 +5,7 @@ import {
   signOut 
 } from 'firebase/auth';
 import { auth, db } from '../firebase';
-import { doc, getDoc } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs } from 'firebase/firestore';
 
 const AuthContext = createContext();
 
@@ -18,19 +18,62 @@ export function AuthProvider({ children }) {
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       if (firebaseUser) {
         try {
-          // Fetch user role from Firestore
+          const normalizedEmail = (firebaseUser.email || '').trim().toLowerCase();
+
+          // Fetch user doc by UID
           const userDoc = await getDoc(doc(db, 'teachers', firebaseUser.uid));
-          if (userDoc.exists()) {
-            setRole(userDoc.data().role);
-            setUser({ uid: firebaseUser.uid, ...userDoc.data() });
+
+          // Also scan teachers collection to catch any legacy/duplicate doc IDs with the same email
+          let matchingDocs = [];
+          try {
+            const teachersSnap = await getDocs(collection(db, 'teachers'));
+            matchingDocs = teachersSnap.docs.filter(d => {
+              if (d.id === firebaseUser.uid) return true;
+              const docEmail = (d.data()?.email || '').trim().toLowerCase();
+              return normalizedEmail && docEmail === normalizedEmail;
+            });
+          } catch (scanErr) {
+            console.warn("Teachers collection scan skipped:", scanErr);
+          }
+
+          const uidData = userDoc.exists() ? userDoc.data() : null;
+          const fallbackEmailDoc = matchingDocs.find(d => d.id !== firebaseUser.uid);
+          const profileData = uidData || fallbackEmailDoc?.data() || null;
+
+          const teacherDocIds = Array.from(new Set([
+            firebaseUser.uid,
+            ...matchingDocs.map(d => d.id),
+            firebaseUser.email,
+            normalizedEmail
+          ].filter(Boolean)));
+
+          if (profileData) {
+            setRole(profileData.role || 'teacher');
+            setUser({
+              uid: firebaseUser.uid,
+              email: firebaseUser.email,
+              displayName: firebaseUser.displayName,
+              ...profileData,
+              teacherDocIds
+            });
           } else {
             setRole('teacher');
-            setUser(firebaseUser);
+            setUser({
+              uid: firebaseUser.uid,
+              email: firebaseUser.email,
+              displayName: firebaseUser.displayName,
+              teacherDocIds
+            });
           }
         } catch (error) {
           console.error("AuthContext Firestore Error:", error);
           setRole('teacher');
-          setUser(firebaseUser);
+          setUser({
+            uid: firebaseUser.uid,
+            email: firebaseUser.email,
+            displayName: firebaseUser.displayName,
+            teacherDocIds: [firebaseUser.uid, firebaseUser.email].filter(Boolean)
+          });
         }
       } else {
         setUser(null);

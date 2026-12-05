@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import Sidebar from './components/Sidebar';
 import Login from './components/Login';
 import { useAuth } from './context/AuthContext';
@@ -247,29 +247,91 @@ function App() {
   const [reportToDate, setReportToDate] = useState('');
   const [reviewNotes, setReviewNotes] = useState({});
 
+  const myTeacherIds = useMemo(() => {
+    if (!user) return [];
+    const emailLower = (user.email || '').trim().toLowerCase();
+    const matchedFromTeachers = rawTeachers
+      .filter(t => emailLower && (t.email || '').trim().toLowerCase() === emailLower)
+      .map(t => t.id);
+
+    return Array.from(new Set([
+      user.uid,
+      ...(Array.isArray(user.teacherDocIds) ? user.teacherDocIds : []),
+      ...matchedFromTeachers,
+      user.email,
+      emailLower
+    ].map(v => (v ? String(v).trim() : '')).filter(Boolean)));
+  }, [user, rawTeachers]);
+
+  const isStudentOwnedByTeacher = useCallback((student) => {
+    if (!student || !user) return false;
+    const teacherIdsLower = myTeacherIds.map(id => id.toLowerCase());
+    const stTeacherId = String(student.teacherId || '').trim().toLowerCase();
+    const userEmailLower = (user.email || '').trim().toLowerCase();
+    const stTeacherEmail = String(student.teacherEmail || '').trim().toLowerCase();
+
+    if (stTeacherId && teacherIdsLower.includes(stTeacherId)) return true;
+    if (userEmailLower && stTeacherEmail && stTeacherEmail === userEmailLower) return true;
+    if (!stTeacherId && user.name && String(student.teacherName || '').trim() === String(user.name).trim()) return true;
+    return false;
+  }, [user, myTeacherIds]);
+
   // Fetch Data
   useEffect(() => {
     if (!user) return;
 
-    let q = query(collection(db, "students"));
-    // Filter students
-    if (role === 'supervisor') {
-      const levels = Array.isArray(user.supervisedLevel) ? user.supervisedLevel : (user.supervisedLevel ? [user.supervisedLevel] : []);
-      if (levels.length > 0) {
-        q = query(collection(db, "students"), where("level", "in", levels));
-      } else {
-        q = query(collection(db, "students"), where("level", "in", ["__NONE__"]));
-      }
-    } else if (role !== 'admin') {
-      q = query(collection(db, "students"), where("teacherId", "==", user.uid));
-    }
+    const levels = Array.isArray(user.supervisedLevel)
+      ? user.supervisedLevel
+      : (user.supervisedLevel ? [user.supervisedLevel] : []);
 
-    const unsubscribeSt = onSnapshot(q, (snapshot) => {
-      const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-      const sortedData = data.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+    let unsubscribeFallback = () => {};
+    let unsubscribeFallbackLevels = () => {};
+
+    const applyStudentDocs = (docs) => {
+      let filtered = docs;
+      if (role === 'supervisor') {
+        filtered = docs.filter(s => isStudentOwnedByTeacher(s) || levels.includes(s.level));
+      } else if (role !== 'admin') {
+        filtered = docs.filter(s => isStudentOwnedByTeacher(s));
+      }
+      const sortedData = [...filtered].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
       setRawStudents(sortedData);
+    };
+
+    const unsubscribeSt = onSnapshot(query(collection(db, "students")), (snapshot) => {
+      const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      applyStudentDocs(data);
     }, (error) => {
-      console.error("Students Sync Error:", error);
+      console.warn("Full Students Sync fallback triggered:", error);
+      // Fallback to indexed queries if security rules restrict full collection read
+      const mergedMap = new Map();
+      const flushMerged = () => {
+        const merged = Array.from(mergedMap.values()).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+        setRawStudents(merged);
+      };
+
+      const safeIds = myTeacherIds.slice(0, 30);
+      if (safeIds.length > 0) {
+        unsubscribeFallback = onSnapshot(
+          query(collection(db, "students"), where("teacherId", "in", safeIds)),
+          (snap) => {
+            snap.docs.forEach(d => mergedMap.set(d.id, { id: d.id, ...d.data() }));
+            flushMerged();
+          },
+          (err) => console.error("Fallback teacher students error:", err)
+        );
+      }
+
+      if (role === 'supervisor' && levels.length > 0) {
+        unsubscribeFallbackLevels = onSnapshot(
+          query(collection(db, "students"), where("level", "in", levels.slice(0, 30))),
+          (snap) => {
+            snap.docs.forEach(d => mergedMap.set(d.id, { id: d.id, ...d.data() }));
+            flushMerged();
+          },
+          (err) => console.error("Fallback supervisor level students error:", err)
+        );
+      }
     });
 
     const today = format(new Date(), 'yyyy-MM-dd');
@@ -327,19 +389,17 @@ function App() {
       console.error("Messages Sync Error:", error);
     });
 
-    // Fetch all teachers if admin or supervisor
-    let unsubscribeTeach = () => {};
-    if (role === 'admin' || role === 'supervisor') {
-      const qT = query(collection(db, "teachers"), orderBy("name"));
-      unsubscribeTeach = onSnapshot(qT, (snapshot) => {
-        let docs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-        if (role === 'supervisor') {
-          const levels = Array.isArray(user.supervisedLevel) ? user.supervisedLevel : (user.supervisedLevel ? [user.supervisedLevel] : []);
-          docs = docs.filter(d => levels.includes(d.level) || d.id === user.uid);
-        }
-        setRawTeachers(docs);
-      });
-    }
+    // Fetch teachers
+    const qT = query(collection(db, "teachers"), orderBy("name"));
+    const unsubscribeTeach = onSnapshot(qT, (snapshot) => {
+      let docs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      if (role === 'supervisor') {
+        docs = docs.filter(d => levels.includes(d.level) || myTeacherIds.includes(d.id));
+      }
+      setRawTeachers(docs);
+    }, (error) => {
+      console.warn("Teachers Sync Warning:", error);
+    });
 
     // Fetch teacher remarks if admin or supervisor
     let unsubscribeTeacherRemarks = () => {};
@@ -353,6 +413,8 @@ function App() {
     setLoading(false);
     return () => {
       unsubscribeSt();
+      unsubscribeFallback();
+      unsubscribeFallbackLevels();
       unsubscribeAtt();
       unsubscribeMem();
       unsubscribeRev();
@@ -428,7 +490,7 @@ function App() {
       if (role === 'supervisor') {
         setTeachers(rawTeachers);
         if (supervisorViewMode === 'my_students') {
-          currentStudents = currentStudents.filter(s => s.teacherId === user.uid);
+          currentStudents = currentStudents.filter(s => isStudentOwnedByTeacher(s));
         }
       }
       const activeStudents = currentStudents.filter(s => !s.abandoned);
@@ -436,26 +498,31 @@ function App() {
       setStudents(activeStudents);
       setAbandonedStudents(abStudents);
       const myStudentIds = activeStudents.map(s => s.id);
+      const teacherIdsLower = myTeacherIds.map(id => id.toLowerCase());
+      const matchesTeacherRecord = (rec) => {
+        const recTid = String(rec.teacherId || '').trim().toLowerCase();
+        return (recTid && teacherIdsLower.includes(recTid)) || myStudentIds.includes(rec.studentId);
+      };
       
-      const filteredAtt = rawAttendance.filter(a => a.teacherId === user.uid || myStudentIds.includes(a.studentId));
+      const filteredAtt = rawAttendance.filter(matchesTeacherRecord);
       setAttendance(filteredAtt);
 
       const filteredMem = rawMemorization
-        .filter(m => m.teacherId === user.uid || myStudentIds.includes(m.studentId))
+        .filter(matchesTeacherRecord)
         .sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
       setMemorization(filteredMem);
 
       const filteredRev = rawReviews
-        .filter(r => r.teacherId === user.uid || myStudentIds.includes(r.studentId))
+        .filter(matchesTeacherRecord)
         .sort((a, b) => new Date(b.assignedDate || 0) - new Date(a.assignedDate || 0));
       setReviews(filteredRev);
 
       const filteredExams = rawExams
-        .filter(e => e.teacherId === user.uid || myStudentIds.includes(e.studentId))
+        .filter(matchesTeacherRecord)
         .sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
       setExams(filteredExams);
 
-      const filteredSubs = rawSubscriptions.filter(s => s.teacherId === user.uid || myStudentIds.includes(s.studentId));
+      const filteredSubs = rawSubscriptions.filter(matchesTeacherRecord);
       setSubscriptions(filteredSubs);
     }
 
@@ -463,7 +530,12 @@ function App() {
     if (role === 'admin') {
       setMessages(rawMessages);
     } else {
-      setMessages(rawMessages.filter(m => m.senderId === user.uid || m.receiverId === user.uid || m.receiverId === 'all'));
+      const teacherIdsLower = myTeacherIds.map(id => id.toLowerCase());
+      setMessages(rawMessages.filter(m =>
+        teacherIdsLower.includes(String(m.senderId || '').trim().toLowerCase()) ||
+        teacherIdsLower.includes(String(m.receiverId || '').trim().toLowerCase()) ||
+        m.receiverId === 'all'
+      ));
     }
 
     // Filter teacher remarks
@@ -472,7 +544,7 @@ function App() {
       setTeacherRemarks(rawTeacherRemarks.filter(r => currentTeacherIds.includes(r.teacherId)));
     }
 
-  }, [rawStudents, rawAttendance, rawMemorization, rawReviews, rawTeachers, rawMessages, rawTeacherRemarks, rawExams, rawSubscriptions, role, user, adminBranchFilter, adminTeacherFilter, supervisorViewMode]);
+  }, [rawStudents, rawAttendance, rawMemorization, rawReviews, rawTeachers, rawMessages, rawTeacherRemarks, rawExams, rawSubscriptions, role, user, adminBranchFilter, adminTeacherFilter, supervisorViewMode, myTeacherIds, isStudentOwnedByTeacher]);
 
   // Messages Unread Logic
   const unreadMessagesCount = messages.filter(m => m.readStatus === false && (role === 'admin' ? m.receiverId === 'admin' : (m.receiverId === user?.uid || m.receiverId === 'all'))).length;
@@ -567,7 +639,9 @@ function App() {
     try {
       const studentData = {
         ...newStudent,
-        teacherId: (role === 'admin' && newStudent.teacherId) ? newStudent.teacherId : user.uid,
+        teacherId: role === 'admin'
+          ? (newStudent.teacherId || user.uid)
+          : (editingStudent ? (editingStudent.teacherId || newStudent.teacherId || user.uid) : user.uid),
         branch: newStudent.branch || SCHOOL_BRANCHES[0],
         updatedAt: new Date().toISOString()
       };
@@ -3033,7 +3107,7 @@ function App() {
                   <select 
                     required
                     value={newStudent.branch || SCHOOL_BRANCHES[0]}
-                    onChange={e => setNewStudent({...newStudent, branch: e.target.value, teacherId: role === 'admin' ? '' : newStudent.teacherId})}
+                    onChange={e => setNewStudent({...newStudent, branch: e.target.value})}
                     className="w-full px-4 py-2 border-2 border-blue-100 rounded-lg focus:ring-2 focus:ring-primary outline-none bg-blue-50"
                   >
                     {SCHOOL_BRANCHES.map(branch => (
@@ -3052,9 +3126,18 @@ function App() {
                     >
                       <option value="">-- اختر المعلم المسجل --</option>
                       <option value={user.uid}>أنا (المسؤول)</option>
-                      {rawTeachers.filter(t => t.branch === (newStudent.branch || SCHOOL_BRANCHES[0])).map(t => (
-                        <option key={t.id} value={t.id}>{t.name}</option>
-                      ))}
+                      <optgroup label={`معلمو ${newStudent.branch || SCHOOL_BRANCHES[0]}`}>
+                        {rawTeachers.filter(t => t.branch === (newStudent.branch || SCHOOL_BRANCHES[0])).map(t => (
+                          <option key={t.id} value={t.id}>{t.name} ({t.email || ''})</option>
+                        ))}
+                      </optgroup>
+                      {rawTeachers.some(t => t.branch !== (newStudent.branch || SCHOOL_BRANCHES[0])) && (
+                        <optgroup label="معلمون من فروع أخرى">
+                          {rawTeachers.filter(t => t.branch !== (newStudent.branch || SCHOOL_BRANCHES[0])).map(t => (
+                            <option key={t.id} value={t.id}>{t.name} — {t.branch || 'بدون فرع'}</option>
+                          ))}
+                        </optgroup>
+                      )}
                     </select>
                   </div>
                 )}
@@ -4937,7 +5020,12 @@ function App() {
                                     <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs text-white font-bold ${t.role === 'admin' ? 'bg-purple-500' : t.role === 'supervisor' ? 'bg-orange-500' : 'bg-primary'}`}>
                                        {t.name?.charAt(0) || 'M'}
                                     </div>
-                                    <span className="font-medium text-sm">{t.name}</span>
+                                    <div>
+                                      <span className="font-medium text-sm block">{t.name}</span>
+                                      <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full inline-block mt-0.5">
+                                        {rawStudents.filter(s => !s.abandoned && s.teacherId === t.id).length} طالب
+                                      </span>
+                                    </div>
                                  </div>
                               </td>
                               <td className="py-4 pr-2 text-xs text-gray-500 font-mono">{t.email}</td>
